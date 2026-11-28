@@ -342,6 +342,10 @@ describe('financial journey components', () => {
     const wrapper = await mountSuspended(NewDebtPage, { route: '/debts/new' })
     await flushPromises()
     expect(wrapper.findAll('.people-picker')[0]!.get('.multiselect__tag').text()).toContain('You')
+    expect(wrapper.findAll('.people-picker')[1]!.get('.multiselect__single').text()).toBe('You')
+    expect(wrapper.findAll('.people-picker')[0]!.get('label').text()).toBe('Participants')
+    expect(wrapper.get('fieldset > :last-child label').text()).toBe('Comment')
+    expect(wrapper.get('fieldset > :last-child').classes()).toContain('optional-field')
     wrapper.unmount()
   })
   it('clears the payer when they are removed from the selected participants', async () => {

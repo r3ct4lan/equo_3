@@ -189,7 +189,7 @@ const { t } = useTranslation()
     </DefineAmount>
     <UiCard
       as="form"
-      class="stack"
+      class="stack create-debt-form"
       @submit.prevent="submit"
     >
       <FormErrorSummary
@@ -217,18 +217,10 @@ const { t } = useTranslation()
             :messages="error?.fieldErrors.title"
           />
         </UiField>
-        <UiField>
-          <label for="debt-description">{{ t('Description (optional)') }}</label>
-          <UiTextarea
-            id="debt-description"
-            v-model="values.description"
-            rows="3"
-          />
-        </UiField>
         <DebtPeoplePicker
           v-model="selectedPeople"
           data-testid="expense-people"
-          :label="t('Share with')"
+          :label="t('Participants')"
           :disabled="pending || uncertain"
         />
         <DebtPeoplePicker
@@ -268,6 +260,7 @@ const { t } = useTranslation()
         <OperationRateField
           v-if="currency"
           v-model="manualRate"
+          class="optional-field"
           inverse
           :currency="currency"
           :target="profileCurrency"
@@ -287,6 +280,14 @@ const { t } = useTranslation()
         <UiText v-if="!scanning && share">
           {{ t('Each share:') }} {{ formatMoney(share, currency, locale) }}. {{ t('Shares round up to the smallest currency unit.') }}
         </UiText>
+        <UiField class="optional-field">
+          <label for="debt-description">{{ t('Comment') }}</label>
+          <UiTextarea
+            id="debt-description"
+            v-model="values.description"
+            rows="3"
+          />
+        </UiField>
       </fieldset>
       <UiButton
         type="submit"

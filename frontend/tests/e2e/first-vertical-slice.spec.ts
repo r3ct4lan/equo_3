@@ -2093,7 +2093,7 @@ test('financial expense survives a lost create response, updates both balances a
     await expect(page.locator('[data-value="' + recipientId + '"]')).toBeEnabled()
     const title = 'Private dinner ' + Date.now()
     await page.getByLabel('Title', { exact: true }).fill(title)
-    await page.getByLabel('Description (optional)', { exact: true }).fill('Shared restaurant bill')
+    await page.getByLabel('Comment', { exact: true }).fill('Shared restaurant bill')
     await page.getByLabel('Amount in EUR', { exact: true }).fill('10.01')
     await setPerson(page.locator('.people-picker').first(), recipientId, true)
     await expect(page.getByText('Each share: €5.01. Shares round up to the smallest currency unit.', { exact: true })).toBeVisible()
