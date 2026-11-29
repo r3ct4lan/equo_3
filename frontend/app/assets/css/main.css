@@ -404,6 +404,14 @@ nav {
   font-weight: var(--weight-bold);
 }
 
+.create-debt-form .people-picker > label {
+  font-weight: var(--weight-bold);
+}
+
+.create-debt-form .optional-field label {
+  font-weight: var(--weight-normal);
+}
+
 .field-errors {
   margin: 0;
   color: var(--color-error);

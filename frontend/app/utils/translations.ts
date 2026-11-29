@@ -1,6 +1,7 @@
 import type { AppLocale } from './locale'
 
 const russian: Record<string, string> = {
+  'Comment': 'Комментарий',
   'Assign purchases': 'Распределить покупки',
   'Assign by quantity': 'Распределить по количеству',
   'Confirm remaining recipients': 'Подтвердить оставшихся получателей',
