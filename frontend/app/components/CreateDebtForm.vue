@@ -161,7 +161,6 @@ const { t } = useTranslation()
   <div class="stack">
     <DefineAmount>
       <UiField>
-        <label for="debt-amount">{{ scanning ? t('Printed total') : currency === 'EUR' ? t('Amount in EUR') : t('Amount in') + ' ' + currency }}</label>
         <UiInput
           id="debt-amount"
           v-model="values.amount"
@@ -169,18 +168,12 @@ const { t } = useTranslation()
           :digits="currencyDigits(currency)"
           type="text"
           inputmode="decimal"
-          placeholder="10.01"
+          :placeholder="scanning ? t('Printed total') : t('Amount')"
+          :aria-label="scanning ? t('Printed total') : t('Amount')"
           required
           :aria-invalid="invalid && parseMinorUnits(values.amount, currency) === null"
-          aria-describedby="amount-help amount-errors"
+          aria-describedby="amount-errors"
         />
-        <UiText
-          v-if="currency"
-          id="amount-help"
-          variant="help"
-        >
-          {{ t('Maximum amount') }} · {{ formatMoney(2147483647, currency, locale) }}
-        </UiText>
         <FormFieldError
           id="amount-errors"
           :messages="error?.fieldErrors.totalAmount"
@@ -204,19 +197,21 @@ const { t } = useTranslation()
           {{ t('Expense details') }}
         </legend>
         <UiField>
-          <label for="debt-title">{{ t('Title') }}</label>
           <UiInput
             id="debt-title"
             v-model="values.title"
             required
             :aria-invalid="invalid && !values.title.trim()"
             aria-describedby="title-errors"
+            :placeholder="t('Title')"
+            :aria-label="t('Title')"
           />
           <FormFieldError
             id="title-errors"
             :messages="error?.fieldErrors.title"
           />
         </UiField>
+        <AmountField v-if="!receipt" />
         <DebtPeoplePicker
           v-model="selectedPeople"
           data-testid="expense-people"
@@ -276,7 +271,6 @@ const { t } = useTranslation()
             <AmountField />
           </template>
         </ReceiptDistribution>
-        <AmountField v-else />
         <UiText v-if="!scanning && share">
           {{ t('Each share:') }} {{ formatMoney(share, currency, locale) }}. {{ t('Shares round up to the smallest currency unit.') }}
         </UiText>

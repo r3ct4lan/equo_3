@@ -144,7 +144,6 @@ const { t } = useTranslation()
     >
       <DefineAmount>
         <UiField>
-          <label for="edit-amount">{{ currency === 'EUR' ? t('Amount in EUR') : t('Amount in') + ' ' + currency }}</label>
           <UiInput
             id="edit-amount"
             v-model="values.amount"
@@ -152,27 +151,25 @@ const { t } = useTranslation()
             :digits="currencyDigits(currency)"
             type="text"
             inputmode="decimal"
+            :placeholder="receipt ? t('Printed total') : t('Amount')"
+            :aria-label="receipt ? t('Printed total') : t('Amount')"
             required
-            aria-describedby="edit-amount-help"
           />
-          <UiText
-            id="edit-amount-help"
-            variant="help"
-          >
-            {{ t('Maximum amount') }} · {{ formatMoney(2147483647, currency, locale) }}
-          </UiText>
         </UiField>
       </DefineAmount>
       <legend class="visually-hidden">
         {{ t('Expense details') }}
       </legend>
       <UiField>
-        <label for="edit-title">{{ t('Title') }}</label><UiInput
+        <UiInput
           id="edit-title"
           v-model="values.title"
           required
+          :placeholder="t('Title')"
+          :aria-label="t('Title')"
         />
       </UiField>
+      <AmountField v-if="!receipt" />
       <UiField>
         <label for="edit-description">{{ t('Description (optional)') }}</label><UiTextarea
           id="edit-description"
@@ -191,10 +188,11 @@ const { t } = useTranslation()
       <label class="checkbox-label"><UiCheckbox
         v-model="values.includePayerInSplit"
       /> {{ t('Include the payer in the split') }}</label>
-      <template v-if="receipt">
-        <UiText>{{ t('Expense currency') }} · {{ currency }}</UiText>
-        <ReceiptPhotos :debt="debt" />
-      </template>
+      <UiText>{{ t('Expense currency') }} · {{ currency }}</UiText>
+      <ReceiptPhotos
+        v-if="receipt"
+        :debt="debt"
+      />
       <OperationRateField
         v-model="manualRate"
         inverse
@@ -213,7 +211,6 @@ const { t } = useTranslation()
           <AmountField />
         </template>
       </ReceiptDistribution>
-      <AmountField v-else />
       <UiText v-if="!receipt && share">
         {{ t('Each share:') }} {{ formatMoney(share, currency, locale) }}.
         {{ splitChanged ? t('Every current share will be recalculated.') : '' }}
