@@ -1,4 +1,4 @@
-import type { Assignments, EditableLine, Receipt, ReceiptDraft, ReceiptLine, RecognizedLine, PriceField } from '../types/receipt'
+import type { Assignments, EditableLine, Receipt, ReceiptDraft, ReceiptLine, RecognizedLine } from '../types/receipt'
 import { generateIdempotencyKey } from './auth-flow.ts'
 import { currencyDigits, MAX_AMOUNT_CENTS, moneyInput, parseMinorUnits } from './money.ts'
 
@@ -9,32 +9,48 @@ export function editableLine(row?: RecognizedLine, currency = ''): EditableLine 
     key: generateIdempotencyKey(), name: row?.name ?? '', quantity: row ? row.quantity ?? '' : '1',
     unitPrice: row?.unitPrice ?? '', amount: row?.amount ?? '', assignments: {}
   }
-  const missing = priceFields.filter(field => !line[field])
-  if (missing.length === 1) calculateField(line, missing[0]!, currency)
+  fillMissingPriceField(line, currency)
   return line
 }
 
-export function calculateField(row: EditableLine, field: PriceField, currency: string) {
-  row.calculated = field
+export function fillMissingPriceField(row: EditableLine, currency: string): void {
+  const missing = priceFields.filter(field => !row[field].trim())
+  if (missing.length !== 1) return
+  const field = missing[0]!
+  if (field !== 'quantity' && !units(row.quantity)) return
+  if (field !== 'unitPrice' && priceValue(row.unitPrice, currency) === null) return
+  if (field !== 'amount' && priceValue(row.amount, currency) === null) return
   if (field === 'amount') {
     row.amount = extendedPrice(row, currency) ?? ''
     return
   }
   const numerator = scaledDecimal(row.amount)
   const divisor = scaledDecimal(field === 'quantity' ? row.unitPrice : row.quantity)
-  if (numerator === null || !divisor) {
-    row[field] = ''
-    return
-  }
+  if (numerator === null || !divisor) return
   const digits = field === 'unitPrice' && currency ? currencyDigits(currency) : 6
   const result = (numerator * 10n ** BigInt(digits) + divisor / 2n) / divisor
+  if (field === 'quantity' && result === 0n) return
   const raw = result.toString().padStart(digits + 1, '0')
   row[field] = digits ? (raw.slice(0, -digits) + '.' + raw.slice(-digits)).replace(/0+$/u, '').replace(/\.$/u, '') : raw
 }
 
 function scaledDecimal(text: string): bigint | null {
-  const match = /^(\d{1,10})(?:[.,](\d{1,6}))?$/u.exec(text)
-  return match ? BigInt(match[1]! + (match[2] ?? '').padEnd(6, '0')) : null
+  const match = /^(\d{1,10})(?:[.,](\d{0,12}))?$/u.exec(text.trim())
+  return match ? BigInt(match[1]! + (match[2] ?? '').padEnd(12, '0')) : null
+}
+
+function priceValue(text: string, currency: string): bigint | null {
+  if (!currency) return scaledDecimal(text)
+  const amount = receiptAmount(text, currency)
+  return amount === null ? null : BigInt(amount)
+}
+
+export function itemPriceError(row: EditableLine, currency: string): 'invalid' | 'mismatch' | null {
+  const expected = extendedPrice(row, currency)
+  const total = priceValue(row.amount, currency)
+  const expectedTotal = expected === null ? null : priceValue(expected, currency)
+  if (!units(row.quantity) || priceValue(row.unitPrice, currency) === null || expectedTotal === null || total === null) return 'invalid'
+  return expectedTotal === total ? null : 'mismatch'
 }
 
 export function receiptAmount(text: string, currency: string): number | null {
@@ -42,16 +58,28 @@ export function receiptAmount(text: string, currency: string): number | null {
   const normalized = text.trim().replace(',', '.').replace(/(\.\d*?)0+$/u, '$1').replace(/\.$/u, '')
   return normalized === '0' ? 0 : parseMinorUnits(normalized, currency)
 }
-export function receiptDifference(draft: ReceiptDraft, total: string, currency: string): number | null {
-  const amount = receiptAmount(total, currency)
-  if (!amount) return null
-  let difference = amount
+
+function receiptItemsTotal(draft: ReceiptDraft, currency: string): number | null {
+  if (!currency) return null
+  let total = 0
   for (const row of draft.lines) {
     const line = receiptAmount(row.amount, currency)
     if (line === null) return null
-    difference -= line
+    total += line
   }
-  return difference
+  return total
+}
+
+export function itemizedAmount(draft: ReceiptDraft, currency: string): string {
+  const total = receiptItemsTotal(draft, currency)
+  return total === null ? '' : moneyInput(total, currency)
+}
+
+export function receiptDifference(draft: ReceiptDraft, total: string, currency: string): number | null {
+  const amount = receiptAmount(total, currency)
+  if (!amount) return null
+  const items = receiptItemsTotal(draft, currency)
+  return items === null ? null : amount - items
 }
 export function extendedPrice(row: EditableLine, currency: string): string | null {
   const quantity = row.quantity.replace(',', '.')
@@ -87,10 +115,16 @@ function gcd(a: bigint, b: bigint): bigint {
   while (b) [a, b] = [b, a % b]
   return a
 }
-export function prepareReceipt(draft: ReceiptDraft, totalText: string, currency: string, people: string[]): { receipt: Receipt, shares: Record<string, number> } | null {
+export function receiptDebtMembers(shares: Record<string, number>, payerId: string, authorId: string): { participantIds: string[], includePayerInSplit: boolean } {
+  const participantIds = Object.keys(shares).filter(id => id !== payerId)
+  if (authorId !== payerId && !participantIds.includes(authorId)) participantIds.push(authorId)
+  return { participantIds, includePayerInSplit: Object.hasOwn(shares, payerId) }
+}
+
+export function prepareReceipt(draft: ReceiptDraft, totalText: string, currency: string): { receipt: Receipt, shares: Record<string, number> } | null {
   const total = receiptAmount(totalText, currency)
   const gap = receiptDifference(draft, totalText, currency)
-  if (!total || gap === null || draft.discount !== Math.max(0, -gap) || draft.lines.length > 300) return null
+  if (!total || gap === null || draft.discount !== Math.max(0, -gap) || draft.lines.length > 300 || (draft.uploadId === null && !draft.lines.length)) return null
   const sums = new Map<string, [bigint, bigint]>()
   function allocate(amount: number, quantity: string, assignments: Assignments, seats?: Record<string, number>): boolean {
     const entries = Object.entries(assignments)
@@ -100,7 +134,7 @@ export function prepareReceipt(draft: ReceiptDraft, totalText: string, currency:
     const denominator = equal ? entries.reduce((n, [id]) => n + BigInt(seats?.[id] ?? 1), 0n) : allUnits
     let used = 0n
     for (const [id, value] of entries) {
-      if (!people.includes(id) || equal !== (value === null)) return false
+      if (equal !== (value === null)) return false
       const weight = value === null ? BigInt(seats?.[id] ?? 1) : units(value)
       if (weight === null) return false
       used += weight

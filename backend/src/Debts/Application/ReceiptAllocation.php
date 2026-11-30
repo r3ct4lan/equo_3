@@ -26,7 +26,8 @@ final readonly class ReceiptAllocation
     public function shares(array $receipt, int $total, array $participants, ?array $saved = null): array
     {
         $lines = $receipt['lines'] ?? null;
-        if (!is_string($receipt['uploadId'] ?? null) || !CreateDebtCommand::isUuid($receipt['uploadId']) || !is_array($lines) || !array_is_list($lines) || count($lines) > 300 || !is_int($receipt['discount'] ?? null) || !is_array($receipt['remainder'] ?? null) || [] !== array_diff(array_keys($receipt), ['uploadId', 'lines', 'discount', 'remainder', 'remainderSeats'])) {
+        $uploadId = $receipt['uploadId'] ?? null;
+        if (!array_key_exists('uploadId', $receipt) || (null !== $uploadId && (!is_string($uploadId) || !CreateDebtCommand::isUuid($uploadId))) || !is_array($lines) || !array_is_list($lines) || (null === $uploadId && [] === $lines) || count($lines) > 300 || !is_int($receipt['discount'] ?? null) || !is_array($receipt['remainder'] ?? null) || [] !== array_diff(array_keys($receipt), ['uploadId', 'lines', 'discount', 'remainder', 'remainderSeats'])) {
             throw new ApplicationFailure(ApplicationFailureCode::ValidationError);
         }
         foreach ($lines as $i => &$line) {

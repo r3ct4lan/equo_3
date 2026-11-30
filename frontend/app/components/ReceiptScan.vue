@@ -2,13 +2,17 @@
 import { generateIdempotencyKey } from '~/utils/auth-flow'
 import type { ReceiptJob } from '~/types/receipt'
 
-const emit = defineEmits<{ ready: [job: ReceiptJob, currency: string], reset: [] }>()
+defineProps<{ showAddItem?: boolean }>()
+const emit = defineEmits<{ uploaded: [uploadId: string], ready: [job: ReceiptJob, currency: string], manual: [uploadId: string | null], reset: [] }>()
 const { $auth } = useNuxtApp()
 const { t } = useTranslation()
-const photos = ref<string[]>([])
+const photos = ref<{ number: number, src: string }[]>([])
 const job = ref<ReceiptJob | null>(null)
 const message = ref('')
-const busy = ref(false)
+const removeMessage = ref('')
+const removing = ref<number | null>(null)
+const busy = defineModel<boolean>('busy', { default: false })
+const galleryPhotos = computed(() => photos.value.map(photo => ({ ...photo, busy: removing.value === photo.number || (busy.value && removing.value === null) })))
 const input = useTemplateRef<{ chooseFile: () => void }>('input')
 let generation = 0
 let key = ''
@@ -39,9 +43,11 @@ async function choose(files: File[]) {
   controller?.abort()
   photos.value = []
   job.value = null
+  removing.value = null
   busy.value = false
   emit('reset')
   message.value = ''
+  removeMessage.value = ''
   if (files.length > 3) {
     message.value = 'Choose one to three receipt photos.'
     return
@@ -59,7 +65,7 @@ async function choose(files: File[]) {
       busy.value = false
       return
     }
-    photos.value = images
+    photos.value = images.map((src, index) => ({ number: index + 1, src }))
     key = generateIdempotencyKey()
     await recognize()
   }
@@ -81,8 +87,10 @@ async function recognize() {
     const retry = job.value?.state === 'failed'
     if (retry) key = generateIdempotencyKey()
     let result = await $auth.protectedRequest<ReceiptJob>(retry ? endpoint + '/' + job.value!.id + '/retry' : endpoint, {
-      method: 'POST', headers: { 'Idempotency-Key': key }, body: retry ? {} : { photos: photos.value }, signal
+      method: 'POST', headers: { 'Idempotency-Key': key }, body: retry ? {} : { photos: photos.value.map(photo => photo.src) }, signal
     })
+    if (current !== generation) return
+    emit('uploaded', result.id)
     while (current === generation && ['pending', 'reading'].includes(result.state)) {
       job.value = result
       await new Promise(resolve => setTimeout(resolve, 900))
@@ -115,12 +123,40 @@ async function recognize() {
     if (current === generation) busy.value = false
   }
 }
-function manual() {
-  if (!job.value) return
+async function removePhoto(number: number): Promise<void> {
+  if (busy.value) return
+  const current = generation
+  const upload = job.value
+  removing.value = number
+  busy.value = true
+  removeMessage.value = ''
+  try {
+    if (upload) await $auth.protectedRequest(`${endpoint}/${upload.id}/photos/${number}`, { method: 'DELETE' })
+    else key = generateIdempotencyKey()
+    if (current !== generation) return
+    photos.value = photos.value.filter(photo => photo.number !== number)
+    if (!upload) photos.value = photos.value.map((photo, index) => ({ ...photo, number: index + 1 }))
+    if (!photos.value.length) {
+      job.value = null
+      message.value = ''
+    }
+  }
+  catch {
+    if (current === generation) removeMessage.value = 'Could not detach photo. Try again.'
+  }
+  finally {
+    if (current === generation) {
+      removing.value = null
+      busy.value = false
+    }
+  }
+}
+function addItem() {
   ++generation
   controller?.abort()
   busy.value = false
-  emit('ready', { ...job.value, draft: null }, '')
+  if (!job.value) photos.value = []
+  emit('manual', job.value?.id ?? null)
 }
 onBeforeUnmount(() => {
   ++generation
@@ -145,33 +181,24 @@ onBeforeUnmount(() => {
       {{ t(message) }}
     </UiNotice>
     <UiNotice
-      v-if="busy"
-      busy
-    >
-      {{ t('Reading receipt…') }}
-    </UiNotice>
-    <UiNotice
-      v-else-if="job?.state === 'ready'"
+      v-if="!busy && job?.state === 'ready'"
       tone="success"
     >
       {{ t('Receipt ready. Review the items below.') }}
     </UiNotice>
-    <div
-      v-if="photos.length"
-      class="flex flex-wrap gap-2"
+    <ReceiptGallery
+      :photos="galleryPhotos"
+      :disabled="busy"
+      :loading-label="removing === null ? 'Reading receipt…' : 'Removing photo…'"
+      removable
+      @remove="removePhoto"
+    />
+    <UiNotice
+      v-if="removeMessage"
+      tone="error"
     >
-      <details
-        v-for="(photo, i) in photos"
-        :key="i"
-      >
-        <summary>{{ t('Photo') }} {{ i + 1 }}</summary>
-        <img
-          :src="photo"
-          :alt="t('Receipt photo') + ' ' + (i + 1)"
-          class="max-w-full"
-        >
-      </details>
-    </div>
+      {{ t(removeMessage) }}
+    </UiNotice>
     <UiButton
       v-if="!busy && photos.length && (message || job?.state === 'failed')"
       variant="secondary"
@@ -179,7 +206,7 @@ onBeforeUnmount(() => {
     >
       {{ t('Try again') }}
     </UiButton>
-    <template v-if="job?.state === 'failed'">
+    <template v-if="!busy && job?.state === 'failed'">
       <UiText>{{ t('The receipt could not be read.') }}</UiText>
       <UiButton
         variant="secondary"
@@ -189,11 +216,13 @@ onBeforeUnmount(() => {
       </UiButton>
     </template>
     <UiButton
-      v-if="job && job.state !== 'ready'"
+      v-if="showAddItem"
       variant="secondary"
-      @click="manual"
+      aria-haspopup="dialog"
+      :disabled="removing !== null || (busy && !job)"
+      @click="addItem"
     >
-      {{ t('Enter items manually') }}
+      {{ t('Add item') }}
     </UiButton>
   </div>
 </template>

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Debts\Adapter\Persistence\Doctrine;
 
 use App\Debts\Application\Port\DebtPeopleSearchPort;
+use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
 
 final readonly class DoctrineDebtPeopleSearch implements DebtPeopleSearchPort
@@ -13,7 +14,7 @@ final readonly class DoctrineDebtPeopleSearch implements DebtPeopleSearchPort
     {
     }
 
-    public function search(string $viewerId, string $query, ?string $debtId, ?string $afterName, ?string $afterId): array
+    public function search(string $viewerId, string $query, ?string $debtId, ?string $afterName, ?string $afterId, array $ids): array
     {
         $pattern = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $query).'%';
         $sql = <<<'SQL'
@@ -34,17 +35,26 @@ final readonly class DoctrineDebtPeopleSearch implements DebtPeopleSearchPort
             WHERE (lower(name) LIKE lower(:pattern) ESCAPE E'\\' OR (connected AND lower(email) LIKE lower(:pattern) ESCAPE E'\\'))
             SQL;
         $params = ['viewer' => $viewerId, 'debt' => $debtId, 'pattern' => $pattern];
+        $types = [];
+        if ([] !== $ids) {
+            $sql .= ' AND id IN (:ids)';
+            $params['ids'] = $ids;
+            $types['ids'] = ArrayParameterType::STRING;
+        }
         if (null !== $afterName) {
             $sql .= ' AND (lower(name),id) > (:after_name, CAST(:after_id AS uuid))';
             $params['after_name'] = $afterName;
             $params['after_id'] = $afterId;
         }
-        $sql .= ' ORDER BY lower(name), id LIMIT 6';
+        $sql .= ' ORDER BY lower(name), id';
+        if ([] === $ids) {
+            $sql .= ' LIMIT 6';
+        }
 
         return array_map(static fn (array $row): array => [
             'id' => (string) $row['id'], 'name' => (string) $row['name'], 'isActive' => (bool) $row['is_active'],
             'email' => null === $row['visible_email'] ? null : (string) $row['visible_email'],
             'sortName' => (string) $row['sort_name'],
-        ], $this->db->fetchAllAssociative($sql, $params));
+        ], $this->db->fetchAllAssociative($sql, $params, $types));
     }
 }

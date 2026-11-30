@@ -24,7 +24,9 @@ const sections = [
 const tokens = computed(() => uiThemeTokens(themeSource, dark.value))
 const colors = computed(() => tokens.value.filter(token => token.name.startsWith('--color-')))
 const variants = ['primary', 'secondary', 'danger', 'link'] as const
-const draft = reactive({ name: '', email: '', password: '', amount: '', direction: 'you', description: '', included: true })
+const draft = reactive({ name: '', email: '', password: '', amount: '', currency: 'EUR', direction: 'you', description: '', included: true })
+const exampleRates: Record<string, string> = { EUR: '1', RSD: '120', USD: '1.12', AED: '4.11' }
+const exampleCurrencies = Object.keys(exampleRates).map(value => ({ label: value, value }))
 const examplePeople = [
   { id: 'kit-alex', name: 'Alex', isActive: true, email: 'alex@example.test' },
   { id: 'kit-sam', name: 'Sam', isActive: true, email: null },
@@ -455,19 +457,34 @@ async function closeDialog(): Promise<void> {
                   autocomplete="new-password"
                 />
               </UiField>
-              <UiField>
-                <label for="kit-amount">Amount in EUR</label>
-                <UiInput
-                  id="kit-amount"
-                  v-model="draft.amount"
-                  money
-                  inputmode="decimal"
-                  placeholder="10.01"
+              <UiCurrencyField
+                v-model="draft.currency"
+                label="Expense currency"
+                :options="exampleCurrencies"
+              >
+                <template #amount>
+                  <UiInput
+                    id="kit-amount"
+                    v-model="draft.amount"
+                    money
+                    inputmode="decimal"
+                    placeholder="Amount"
+                    aria-label="Amount"
+                  />
+                </template>
+                <OperationRateField
+                  :key="draft.currency"
+                  :currency="draft.currency"
+                  target="EUR"
+                  :saved-rate="exampleRates[draft.currency]"
+                  inverse
+                  align-end
                 />
-              </UiField>
+              </UiCurrencyField>
               <DebtPeoplePicker
                 v-model="selectedPeople"
                 label="Share with"
+                selected-list
                 :disabled="formDisabled"
                 :choices="examplePeople"
               />

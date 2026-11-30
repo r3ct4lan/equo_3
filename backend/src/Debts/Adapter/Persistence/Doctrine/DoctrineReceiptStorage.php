@@ -43,7 +43,14 @@ final readonly class DoctrineReceiptStorage implements ReceiptStorage
             throw new ApplicationFailure(ApplicationFailureCode::ResourceNotFound);
         }
 
-        return array_values(json_decode($photos, true, flags: JSON_THROW_ON_ERROR));
+        return json_decode($photos, true, flags: JSON_THROW_ON_ERROR);
+    }
+
+    public function removeDraftPhoto(string $id, string $owner, int $number): void
+    {
+        if (1 !== $this->db->executeStatement('UPDATE receipt_upload SET photos=photos - CAST(? AS text) WHERE id=? AND owner_id=? AND debt_id IS NULL', [(string) $number, $id, $owner])) {
+            throw new ApplicationFailure(ApplicationFailureCode::ResourceNotFound);
+        }
     }
 
     public function attach(string $id, string $owner, string $debt, array $allocation = []): void
@@ -51,6 +58,13 @@ final readonly class DoctrineReceiptStorage implements ReceiptStorage
         if (1 !== $this->db->executeStatement('UPDATE receipt_upload SET debt_id=?, allocation=?, draft=NULL WHERE id=? AND owner_id=? AND debt_id IS NULL', [$debt, json_encode($allocation, JSON_THROW_ON_ERROR), $id, $owner])) {
             throw new ApplicationFailure(ApplicationFailureCode::ResourceNotFound);
         }
+    }
+
+    public function saveManual(string $owner, string $debt, array $allocation): void
+    {
+        $id = Uuid::v4()->toRfc4122();
+        $photos = '{}';
+        $this->db->executeStatement('INSERT INTO receipt_upload(id, owner_id, request_key, created_at, photos, fingerprint, debt_id, state, allocation) VALUES(?,?,?,now(),?,?,?,?,?)', [$id, $owner, $id, $photos, hash('sha256', $photos), $debt, 'ready', json_encode($allocation, JSON_THROW_ON_ERROR)]);
     }
 
     public function saved(string $debt): ?array
@@ -87,7 +101,7 @@ final readonly class DoctrineReceiptStorage implements ReceiptStorage
 
     public function status(string $id, string $owner): array
     {
-        $row = $this->db->fetchAssociative("SELECT state, draft, COALESCE(started_at, created_at) < now() - interval '2 minutes' AS expired, (SELECT json_agg(k ORDER BY k) FROM jsonb_object_keys(photos) k) AS numbers FROM receipt_upload WHERE id=? AND owner_id=? AND debt_id IS NULL", [$id, $owner]);
+        $row = $this->db->fetchAssociative("SELECT state, draft, COALESCE(started_at, created_at) < now() - interval '2 minutes' AS expired, (SELECT COALESCE(json_agg(k ORDER BY k), '[]') FROM jsonb_object_keys(photos) k) AS numbers FROM receipt_upload WHERE id=? AND owner_id=? AND debt_id IS NULL", [$id, $owner]);
         if (!$row) {
             throw new ApplicationFailure(ApplicationFailureCode::ResourceNotFound);
         }

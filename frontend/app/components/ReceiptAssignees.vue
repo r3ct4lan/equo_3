@@ -2,16 +2,26 @@
 import type { BriefUser } from '~/types/finance'
 import type { Assignments } from '~/types/receipt'
 
-const props = defineProps<{ people: BriefUser[], quantity: string, label: string, review?: boolean }>()
+type Person = BriefUser & { email?: string | null }
+defineProps<{ quantity: string, label: string, debtId?: string, review?: boolean }>()
 const assignments = defineModel<Assignments>({ required: true })
+const people = defineModel<Person[]>('people', { required: true })
 const emit = defineEmits<{ confirm: [] }>()
 const { t } = useTranslation()
 const id = useId()
 const byQuantity = computed(() => Object.values(assignments.value).some(v => v !== null))
+const knownPeople = computed(() => new Map(people.value.map(person => [person.id, person])))
 const selected = computed({
-  get: () => props.people.filter(person => Object.hasOwn(assignments.value, person.id)),
-  set: (people: BriefUser[]) => {
-    assignments.value = Object.fromEntries(people.map(person => [person.id, byQuantity.value ? (assignments.value[person.id] ?? '') : null]))
+  get: () => Object.keys(assignments.value).flatMap(id => knownPeople.value.get(id) ?? []),
+  set: (selection: Person[]) => {
+    const updates = selection.filter(person => knownPeople.value.get(person.id) !== person)
+    if (updates.length) {
+      const known = new Map(knownPeople.value)
+      for (const person of updates) known.set(person.id, person)
+      people.value = [...known.values()]
+    }
+    if (selection.length === Object.keys(assignments.value).length && selection.every(person => Object.hasOwn(assignments.value, person.id))) return
+    assignments.value = Object.fromEntries(selection.map(person => [person.id, byQuantity.value ? (assignments.value[person.id] ?? '') : null]))
     emit('confirm')
   }
 })
@@ -29,7 +39,8 @@ function toggle(enabled: boolean) {
     <DebtPeoplePicker
       v-model="selected"
       :label="label"
-      :choices="people"
+      :debt-id="debtId"
+      selected-list
     />
     <label
       v-if="selected.length && (quantity !== '1' || byQuantity)"
@@ -44,6 +55,7 @@ function toggle(enabled: boolean) {
       <UiField
         v-for="person in selected"
         :key="person.id"
+        :data-assignment-user-id="person.id"
       >
         <label :for="id + person.id">{{ t('Quantity') }} · {{ person.name }}</label>
         <UiInput

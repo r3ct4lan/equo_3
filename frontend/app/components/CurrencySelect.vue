@@ -1,6 +1,5 @@
 <script setup lang="ts">
 const props = defineProps<{ label: string }>()
-const id = useId()
 const currency = defineModel<string>({ required: true })
 const { $auth } = useNuxtApp()
 const { t } = useTranslation()
@@ -8,7 +7,10 @@ const { state } = useCurrentUser()
 const codes = ref<string[]>([])
 const pending = ref(false)
 const error = ref(false)
-const options = computed(() => (codes.value.length ? codes.value : [currency.value]).map(value => ({ label: value, value })))
+const options = computed(() => {
+  const available = codes.value.length ? codes.value : [currency.value].filter(Boolean)
+  return available.map(value => ({ label: value, value }))
+})
 let generation = 0
 watch([() => state.value.user?.id, () => state.value.user?.currency], () => {
   ++generation
@@ -36,22 +38,24 @@ async function load(): Promise<void> {
 </script>
 
 <template>
-  <UiField
-    @focusin="load"
-    @pointerdown="load"
+  <UiCurrencyField
+    v-model="currency"
+    :label="props.label"
+    :options="options"
+    @request-options="load"
   >
-    <label :for="id">{{ label }}</label>
-    <UiSelect
-      :id="id"
-      v-model="currency"
-      :label="props.label"
-      :options="options"
-    />
+    <template
+      v-if="$slots.amount"
+      #amount
+    >
+      <slot name="amount" />
+    </template>
     <UiText
       v-if="error"
       role="alert"
     >
       {{ t('Could not load currencies.') }}
     </UiText>
-  </UiField>
+    <slot />
+  </UiCurrencyField>
 </template>

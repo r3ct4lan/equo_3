@@ -28,7 +28,8 @@ final readonly class DebtPeopleController
         $query = $params['q'] ?? '';
         $debtId = $params['debtId'] ?? null;
         $cursor = $params['cursor'] ?? null;
-        if (!is_string($query) || (null !== $debtId && !is_string($debtId)) || (null !== $cursor && !is_string($cursor)) || [] !== array_diff(array_keys($params), ['q', 'debtId', 'cursor'])) {
+        $ids = $params['ids'] ?? null;
+        if (!is_string($query) || (null !== $debtId && !is_string($debtId)) || (null !== $cursor && !is_string($cursor)) || (null !== $ids && !is_string($ids)) || [] !== array_diff(array_keys($params), ['q', 'debtId', 'cursor', 'ids'])) {
             throw new ApplicationFailure(ApplicationFailureCode::InvalidRequest);
         }
         $user = $this->security->getUser();
@@ -36,6 +37,6 @@ final readonly class DebtPeopleController
             throw new UnauthorizedHttpException('Bearer');
         }
 
-        return new JsonResponse($this->search->page($user->getUserIdentifier(), $query, $debtId, $cursor), 200, ['Cache-Control' => 'no-store']);
+        return new JsonResponse($this->search->page($user->getUserIdentifier(), $query, $debtId, $cursor, $ids), 200, ['Cache-Control' => 'no-store']);
     }
 }

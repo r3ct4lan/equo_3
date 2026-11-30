@@ -75,7 +75,16 @@ final readonly class ReceiptUploadController
         $this->checkId($id);
         $images = $this->storage->draftPhotos($id, $this->owner());
 
-        return new JsonResponse(['image' => $images[$number - 1] ?? throw new ApplicationFailure(ApplicationFailureCode::ResourceNotFound)], headers: ['Cache-Control' => 'no-store']);
+        return new JsonResponse(['image' => $images[$number] ?? throw new ApplicationFailure(ApplicationFailureCode::ResourceNotFound)], headers: ['Cache-Control' => 'no-store']);
+    }
+
+    #[Route('/{id}/photos/{number}', requirements: ['number' => '[1-3]'], methods: ['DELETE'])]
+    public function removePhoto(string $id, int $number): JsonResponse
+    {
+        $this->checkId($id);
+        $this->storage->removeDraftPhoto($id, $this->owner(), $number);
+
+        return new JsonResponse(null, 204, ['Cache-Control' => 'no-store']);
     }
 
     private function queue(string $id, string $owner, string $key): JsonResponse

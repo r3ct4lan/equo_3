@@ -2,6 +2,7 @@ import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import EditDebtForm from '../../app/components/EditDebtForm.vue'
+import DebtPeoplePicker from '../../app/components/DebtPeoplePicker.vue'
 import DeleteDebtForm from '../../app/components/DeleteDebtForm.vue'
 import EditPage from '../../app/pages/debts/[id]/edit.vue'
 import DebtCard from '../../app/pages/debts/[id]/index.vue'
@@ -65,14 +66,18 @@ describe('debt editing and actual response ETag', () => {
     const amount = wrapper.get('#edit-amount')
     expect(amount.attributes()).toMatchObject({ 'placeholder': 'Amount', 'aria-label': 'Amount' })
     expect(amount.element.value).toBe('10.01')
+    const amountField = wrapper.get('.amount-currency')
+    expect(amountField.get('.amount-currency__fixed').text()).toContain('EUR')
+    expect(amountField.find('[role="combobox"]').exists()).toBe(false)
     await wrapper.get('input[role="combobox"]').trigger('focus')
     await flushPromises()
-    expect(wrapper.get('li:has([data-value="member"])').attributes('aria-selected')).toBe('true')
-    expect(wrapper.text()).toContain('Casey (inactive)')
-    expect(wrapper.get('li:has([data-value="self"])').attributes('aria-disabled')).toBe('true')
+    const memberRow = wrapper.get('[data-participant-id="member"]')
+    expect(memberRow.text()).toContain('Casey (inactive)')
+    expect(wrapper.get('[data-participant-id="self"]').find('button').exists()).toBe(false)
+    expect(wrapper.find('[data-value="member"]').exists()).toBe(false)
     expect(wrapper.find('select').exists()).toBe(false)
     await amount.setValue('12.01')
-    await wrapper.get('[data-value="member"]').trigger('click')
+    await memberRow.get('button').trigger('click')
     await wrapper.get('[data-value="new"]').trigger('click')
     const payerToggle = wrapper.findAll('input[type="checkbox"]').find(input => !input.attributes('value'))!
     await payerToggle.setValue(false)
@@ -101,6 +106,42 @@ describe('debt editing and actual response ETag', () => {
     await wrapper.get('#edit-amount').setValue('90.00')
     expect(wrapper.text()).toContain('Each share: €30.00')
     expect(wrapper.text()).not.toContain('Current shares will stay the same.')
+    wrapper.unmount()
+  })
+  it('updates the automatic total and members from the item while keeping the non-paying author', async () => {
+    const itemized = { ...debt, receipt: {
+      uploadId: null, photos: [], discount: 0, remainder: {}, lines: [
+        { name: 'Dinner', quantity: '1', unitPrice: 1001, amount: 1001, assignments: { payer: null, member: null } }
+      ]
+    } }
+    const wrapper = await mountSuspended(EditDebtForm, {
+      attachTo: document.body, global: { stubs: { Teleport: true } }, props: { debt: itemized, etag: '"7"' }
+    })
+    signedIn()
+    await flushPromises()
+    expect(wrapper.find('.people-picker').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Include the payer in the split')
+    expect(wrapper.get('#edit-amount').element.readOnly).toBe(true)
+    await wrapper.get('[data-testid="receipt-item-details"]').trigger('click')
+    await wrapper.get('dialog input[id^="price-"]').setValue('12.34')
+    await wrapper.get('dialog input[id^="amount-"]').setValue('12.34')
+    await wrapper.findAll('dialog button').find(button => button.text() === 'Done')!.trigger('click')
+    expect(wrapper.get('#edit-amount').element.value).toBe('12.34')
+    await wrapper.get('[data-testid="receipt-item-participants"]').trigger('click')
+    await wrapper.get('dialog [data-participant-id="member"] button').trigger('click')
+    await wrapper.get('dialog [data-participant-id="payer"] button').trigger('click')
+    wrapper.get('dialog input[role="combobox"]').element.focus()
+    await flushPromises()
+    expect(auth.protectedRequest.mock.calls.some(([path, request]) => path === '/v1/debt-people' && request?.query.debtId === 'debt')).toBe(true)
+    wrapper.getComponent(DebtPeoplePicker).vm.$emit('update:modelValue', [newPerson])
+    await flushPromises()
+    await wrapper.findAll('dialog button').find(button => button.text() === 'Done')!.trigger('click')
+    await wrapper.get('form').trigger('submit')
+    const request = auth.protectedRequest.mock.calls.find(([, options]) => options?.method === 'PUT')
+    expect(request?.[1].body).toMatchObject({
+      totalAmount: 1234, participantIds: ['new', 'self'], includePayerInSplit: false,
+      receipt: { lines: [{ amount: 1234, assignments: { new: null } }] }
+    })
     wrapper.unmount()
   })
   it.each([

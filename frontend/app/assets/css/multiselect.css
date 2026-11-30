@@ -169,3 +169,53 @@
 .ui-multiselect .multiselect__option--selected small {
   color: inherit;
 }
+
+.amount-currency {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-3xl);
+  background: color-mix(in oklab, var(--input) 50%, transparent);
+}
+
+.amount-currency > [data-slot="input"] {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+  background: transparent;
+}
+
+.amount-currency .ui-multiselect,
+.amount-currency__fixed {
+  border-inline-start: var(--border-width) solid var(--color-border);
+}
+
+.amount-currency .ui-multiselect {
+  width: var(--space-24);
+}
+
+.amount-currency .multiselect__tags {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-6) 0 var(--space-3);
+  border: 0;
+  border-radius: 0 var(--radius-3xl) var(--radius-3xl) 0;
+  background: transparent;
+  white-space: nowrap;
+}
+
+.amount-currency .ui-multiselect:focus-within .multiselect__tags {
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: calc(-1 * var(--focus-width));
+}
+
+.amount-currency .multiselect__option {
+  padding-inline: var(--space-3);
+}
+
+.amount-currency__fixed {
+  display: flex;
+  min-height: var(--control-height);
+  align-items: center;
+  padding-inline: var(--space-3);
+}

@@ -128,6 +128,8 @@ Responsive variants use the default Tailwind breakpoints. */
   --focus-width: 0.1875rem;
   --control-height: calc(var(--spacing) * 9);
   --select-person-height: 4rem;
+  --participants-list-max-height-floor: 200px;
+  --participants-list-max-height: 80vh;
   --language-select-width: 5.5rem;
   --language-menu-width: 9rem;
   --control-check-size: 1rem;

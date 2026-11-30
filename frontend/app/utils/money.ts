@@ -65,17 +65,35 @@ export function formatMoney(amount: number, currency = 'EUR', locale: 'ru' | 'en
   return (amount < 0 ? '-' : '') + formatter.formatToParts(BigInt(whole!)).map(part => part.type === 'fraction' ? fraction : part.value).join('')
 }
 
-// Only the editable label is rounded. Settlement previews keep the original ratio.
+export const EXCHANGE_RATE_DIGITS = 18
+const exchangeRateScale = 10n ** BigInt(EXCHANGE_RATE_DIGITS)
+
+function roundedExchangeRate(numerator: bigint, denominator: bigint): string {
+  const rounded = (numerator * exchangeRateScale + denominator / 2n) / denominator
+  const fraction = String(rounded % exchangeRateScale).padStart(EXCHANGE_RATE_DIGITS, '0').replace(/0+$/u, '')
+  return String(rounded / exchangeRateScale) + (fraction ? '.' + fraction : '')
+}
+
+function exchangeAmountUnits(value: string): bigint | null {
+  const match = /^(\d{1,12})(?:[.,](\d{0,18}))?$/u.exec(value.trim().replace(/^[.,]/u, '0$&'))
+  return match ? BigInt(match[1]! + (match[2] ?? '').padEnd(EXCHANGE_RATE_DIGITS, '0')) : null
+}
+
+export function manualExchangeRate(base: string, converted: string): string | null {
+  const baseUnits = exchangeAmountUnits(base)
+  const convertedUnits = exchangeAmountUnits(converted)
+  if (!baseUnits || !convertedUnits) return null
+  const rate = roundedExchangeRate(convertedUnits, baseUnits)
+  return rate === '0' || rate.split('.')[0]!.length > 12 ? null : rate
+}
+
+// The automatic rate is rounded for display. Settlement previews keep the original ratio.
 export function displayExchangeRate(value: string | null, locale: 'en' | 'ru'): string {
   if (value === null) return ''
   let decimal = value
   if (value.includes('/')) {
     const [base, divisor] = value.split('/')
-    const denominator = BigInt(divisor!)
-    const precision = 10n ** 18n
-    const rounded = (BigInt(base!) * precision + denominator / 2n) / denominator
-    const fraction = String(rounded % precision).padStart(18, '0').replace(/0+$/u, '')
-    decimal = String(rounded / precision) + (fraction ? '.' + fraction : '')
+    decimal = roundedExchangeRate(BigInt(base!), BigInt(divisor!))
   }
   return locale === 'ru' ? decimal.replace('.', ',') : decimal
 }

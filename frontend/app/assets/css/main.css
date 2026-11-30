@@ -408,8 +408,232 @@ nav {
   font-weight: var(--weight-bold);
 }
 
+.people-picker:has(> .people-picker__selected) {
+  row-gap: 0;
+}
+
+.people-picker:has(> .people-picker__selected) > label {
+  margin-block-end: var(--space-2);
+}
+
+.people-picker__selected {
+  max-block-size: max(var(--participants-list-max-height-floor), var(--participants-list-max-height));
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: var(--border-width) solid var(--color-border);
+  border-block-end: 0;
+  border-radius: var(--radius-small) var(--radius-small) 0 0;
+  list-style: none;
+}
+
+.people-picker__selected + .ui-multiselect .multiselect__tags {
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+
+.people-picker__person {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+  padding: var(--space-2) 0 var(--space-2) var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.people-picker__person + .people-picker__person {
+  border-top: var(--border-width) solid var(--color-border);
+}
+
+.people-picker__person > button {
+  flex-shrink: 0;
+}
+
+.receipt-gallery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.receipt-gallery__photo {
+  position: relative;
+  width: var(--space-20);
+  aspect-ratio: 1;
+}
+
+.receipt-gallery__thumbnail,
+.receipt-gallery__loading {
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-small);
+}
+
+.receipt-gallery__thumbnail {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: var(--border-width) solid var(--color-border);
+  background: var(--color-surface-hover);
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.receipt-gallery__thumbnail:disabled {
+  cursor: default;
+}
+
+.receipt-gallery__thumbnail img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.receipt-gallery__loading {
+  position: absolute;
+  inset: 0;
+  background: var(--color-backdrop);
+  pointer-events: none;
+}
+
+.receipt-gallery__spinner {
+  padding: var(--space-1);
+  border-radius: var(--radius-round);
+  background: var(--color-surface);
+  color: var(--color-text);
+  animation: spin var(--duration-spin) linear infinite;
+}
+
+.receipt-gallery__remove {
+  position: absolute;
+  inset-block-start: var(--space-1);
+  inset-inline-end: var(--space-1);
+}
+
+.receipt-items {
+  margin: 0;
+  padding: 0;
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-small);
+  list-style: none;
+}
+
+.receipt-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(50%) auto;
+  align-items: start;
+  gap: var(--space-1);
+  padding: var(--space-1);
+}
+
+.receipt-item + .receipt-item {
+  border-top: var(--border-width) solid var(--color-border);
+}
+
+.receipt-item .receipt-item__details,
+.receipt-item .receipt-item__participants {
+  display: flex;
+  height: auto;
+  min-height: var(--control-height);
+  flex-direction: column;
+  gap: 0;
+  padding: var(--space-1) var(--space-2);
+  color: var(--color-text);
+  text-decoration: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.receipt-item .receipt-item__details {
+  align-self: stretch;
+  align-items: flex-start;
+  text-align: start;
+}
+
+.receipt-item .receipt-item__participants {
+  align-self: center;
+  text-align: center;
+}
+
+.receipt-item__total {
+  color: var(--color-muted);
+  font-weight: var(--weight-normal);
+}
+
+.receipt-item__review {
+  color: var(--color-warning);
+}
+
+.ui-dialog.receipt-item-dialog {
+  padding: var(--space-panel);
+}
+
+.receipt-item-dialog .people-picker__selected {
+  /* Leave room for the heading, labels, selector and dialog actions. */
+  max-block-size: clamp(
+    var(--participants-list-max-height-floor),
+    calc(100dvh - var(--space-8) - 2 * var(--space-panel) - var(--space-24) - 2 * var(--control-height)),
+    var(--participants-list-max-height)
+  );
+}
+
+.receipt-item-dialog .form-actions {
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+}
+
+.receipt-item-dialog .form-actions > * {
+  width: auto;
+}
+
 .create-debt-form .optional-field label {
   font-weight: var(--weight-normal);
+}
+
+.exchange-rate-equation {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--text-base);
+}
+
+.exchange-rate-equation > label {
+  display: inline-flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: var(--space-1);
+  font-weight: var(--weight-normal);
+}
+
+.exchange-rate-equation [data-slot="input"] {
+  width: auto;
+  min-width: var(--space-8);
+  max-width: var(--space-24);
+  height: auto;
+  padding: var(--space-1);
+  border: 0;
+  border-bottom: var(--border-width) solid var(--color-muted);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font: inherit;
+  text-align: end;
+  field-sizing: content;
+}
+
+.exchange-rate-equation [data-slot="input"]:focus-visible {
+  border-bottom-color: var(--color-focus);
+  box-shadow: inset 0 calc(-1 * var(--border-width)) 0 var(--color-focus);
+}
+
+.exchange-rate-equation [data-slot="input"][aria-invalid="true"] {
+  border-bottom-color: var(--color-error);
 }
 
 .field-errors {

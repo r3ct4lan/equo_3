@@ -7,6 +7,7 @@ useHead({ title: 'New expense · Equo' })
 const route = useRoute()
 const { $auth } = useNuxtApp()
 const { state } = useCurrentUser()
+const mounted = ref(false)
 const connection = ref<ConnectView | null>(null)
 const pending = ref(false)
 const failed = ref(false)
@@ -35,10 +36,11 @@ async function load(): Promise<void> {
   }
 }
 onMounted(() => {
+  mounted.value = true
   void load()
 })
 watch(() => [state.value.status, state.value.user?.id, connectId.value], () => {
-  void load()
+  if (mounted.value) void load()
 })
 onBeforeUnmount(() => {
   ++generation
@@ -60,7 +62,7 @@ const { t } = useTranslation()
     </UiText>
     <UiText>{{ t('Record what was paid and share the cost equally.') }}</UiText>
     <AppLoadingState
-      v-if="pending || state.status === 'unknown'"
+      v-if="!mounted || pending || state.status === 'unknown'"
       :message="t('Loading connection…')"
     />
     <template v-else-if="failed">

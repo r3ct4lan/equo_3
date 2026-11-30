@@ -9,11 +9,16 @@ interface ReceiptStorage
     /** @param list<string> $images */
     public function prepare(string $owner, string $key, array $images): string;
 
-    /** @return list<string> */
+    /** @return array<int,string> Photos keyed by their attachment number. */
     public function draftPhotos(string $id, string $owner): array;
+
+    public function removeDraftPhoto(string $id, string $owner, int $number): void;
 
     /** @param array<string,mixed> $allocation */
     public function attach(string $id, string $owner, string $debt, array $allocation = []): void;
+
+    /** @param array<string,mixed> $allocation */
+    public function saveManual(string $owner, string $debt, array $allocation): void;
 
     /** @return array<string,mixed>|null */
     public function saved(string $debt): ?array;

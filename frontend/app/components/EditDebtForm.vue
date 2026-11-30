@@ -6,7 +6,7 @@ import { formatMoney, moneyInput, currencyDigits, parseMinorUnits, splitShare } 
 import { toApiClientError, type ApiClientError } from '~/utils/api-error'
 
 import type { ReceiptDraft } from '~/types/receipt'
-import { editReceipt, prepareReceipt } from '~/utils/receipt'
+import { editReceipt, itemizedAmount, prepareReceipt, receiptDebtMembers } from '~/utils/receipt'
 
 const { locale } = useLocale()
 
@@ -23,30 +23,42 @@ const currency = computed(() => props.debt.currency ?? 'EUR')
 const manualRate = ref(props.debt.manualRate ?? null)
 const people = ref<BriefUser[]>([])
 const receipt = ref<ReceiptDraft | null>(null)
-const receiptPeople = computed(() => values.includePayerInSplit ? [...people.value, props.debt.payer] : people.value)
-const allocation = computed(() => receipt.value ? prepareReceipt(receipt.value, values.amount, currency.value, receiptPeople.value.map(p => p.id)) : null)
+const automaticAmount = computed(() => receipt.value?.uploadId === null
+  && !props.debt.receipt?.discount && !Object.keys(props.debt.receipt?.remainder ?? {}).length)
+const amount = computed({
+  get: () => automaticAmount.value && receipt.value ? itemizedAmount(receipt.value, currency.value) : values.amount,
+  set: (value: string) => { if (!automaticAmount.value) values.amount = value }
+})
+const allocation = computed(() => receipt.value ? prepareReceipt(receipt.value, amount.value, currency.value) : null)
+const split = computed(() => allocation.value
+  ? receiptDebtMembers(allocation.value.shares, props.debt.payer.id, props.debt.createdBy.id)
+  : {
+      participantIds: values.participantIds,
+      includePayerInSplit: values.includePayerInSplit
+    })
 const pending = ref(false)
 const blocked = ref(false)
 const invalid = ref(false)
 const error = ref<ApiClientError | null>(null)
 let generation = 0
 watch(people, (selected) => {
-  values.participantIds = selected.map(person => person.id)
+  if (!receipt.value) values.participantIds = selected.map(person => person.id)
 })
 const splitChanged = computed(() => {
   const original = props.debt.participants.filter(participant => !participant.isPayer).map(participant => participant.user.id)
-  return parseMinorUnits(values.amount, currency.value) !== props.debt.totalAmount
-    || values.includePayerInSplit !== props.debt.includePayerInSplit
-    || values.participantIds.length !== original.length
-    || values.participantIds.some(id => !original.includes(id))
+  const { participantIds, includePayerInSplit } = split.value
+  return parseMinorUnits(amount.value, currency.value) !== props.debt.totalAmount
+    || includePayerInSplit !== props.debt.includePayerInSplit
+    || participantIds.length !== original.length
+    || participantIds.some(id => !original.includes(id))
 })
 const share = computed(() => splitChanged.value
-  ? splitShare(parseMinorUnits(values.amount, currency.value) ?? 0, values.participantIds.length + (values.includePayerInSplit ? 1 : 0))
+  ? splitShare(parseMinorUnits(amount.value, currency.value) ?? 0, values.participantIds.length + (values.includePayerInSplit ? 1 : 0))
   : props.debt.shareAmount)
 const savedShares = computed(() => {
   if (!props.debt.receipt || !allocation.value || splitChanged.value) return undefined
   const original = editReceipt(props.debt.receipt, currency.value)
-  const before = prepareReceipt(original, moneyInput(props.debt.totalAmount, currency.value), currency.value, receiptPeople.value.map(p => p.id))
+  const before = prepareReceipt(original, moneyInput(props.debt.totalAmount, currency.value), currency.value)
   if (!before || Object.entries(before.shares).some(([id, value]) => allocation.value?.shares[id] !== value)
     || Object.keys(before.shares).length !== Object.keys(allocation.value.shares).length) return undefined
   return Object.fromEntries(props.debt.participants.map(p => [p.user.id, p.shareAmount]))
@@ -63,7 +75,7 @@ const message = computed(() => {
 async function submit(): Promise<void> {
   const viewer = state.value.user?.id
   if (!viewer || state.value.status !== 'authenticated' || pending.value || blocked.value || !validDebtEtag(props.etag)) return
-  const command = updateDebtCommand(props.debt, values, viewer)
+  const command = updateDebtCommand(props.debt, { ...values, ...split.value, amount: amount.value }, viewer)
   invalid.value = !command
   if (!command || (receipt.value && !allocation.value)) return
   if (allocation.value) command.receipt = allocation.value.receipt
@@ -111,7 +123,7 @@ function reset(): void {
   receipt.value = props.debt.receipt ? editReceipt(props.debt.receipt, currency.value) : null
   blocked.value = false
   invalid.value = false
-  people.value = props.debt.participants.filter(p => !p.isPayer).map(p => p.user)
+  people.value = props.debt.participants.filter(p => receipt.value || !p.isPayer).map(p => p.user)
 }
 watch([() => state.value.status, () => state.value.user?.id, () => props.debt.id, () => props.debt.version, () => props.etag], reset)
 onMounted(reset)
@@ -143,19 +155,31 @@ const { t } = useTranslation()
       :disabled="pending || blocked"
     >
       <DefineAmount>
-        <UiField>
-          <UiInput
-            id="edit-amount"
-            v-model="values.amount"
-            money
-            :digits="currencyDigits(currency)"
-            type="text"
-            inputmode="decimal"
-            :placeholder="receipt ? t('Printed total') : t('Amount')"
-            :aria-label="receipt ? t('Printed total') : t('Amount')"
-            required
+        <UiCurrencyField
+          :model-value="currency"
+          :label="t('Expense currency')"
+        >
+          <template #amount>
+            <UiInput
+              id="edit-amount"
+              v-model="amount"
+              money
+              :digits="currencyDigits(currency)"
+              inputmode="decimal"
+              :placeholder="t('Amount')"
+              :aria-label="t('Amount')"
+              :readonly="automaticAmount"
+              required
+            />
+          </template>
+          <OperationRateField
+            v-model="manualRate"
+            inverse
+            align-end
+            :currency="currency"
+            :target="debt.rateCurrency ?? state.user?.currency ?? 'EUR'"
           />
-        </UiField>
+        </UiCurrencyField>
       </DefineAmount>
       <legend class="visually-hidden">
         {{ t('Expense details') }}
@@ -178,33 +202,32 @@ const { t } = useTranslation()
         />
       </UiField>
       <DebtPeoplePicker
+        v-if="!receipt"
         v-model="people"
         :label="t('Share with')"
+        selected-list
         :disabled="pending || blocked"
         :debt-id="debt.id"
         :exclude-ids="[debt.payer.id]"
         :locked-ids="debt.createdBy.id === debt.payer.id ? [] : [debt.createdBy.id]"
       />
-      <label class="checkbox-label"><UiCheckbox
+      <label
+        v-if="!receipt"
+        class="checkbox-label"
+      ><UiCheckbox
         v-model="values.includePayerInSplit"
       /> {{ t('Include the payer in the split') }}</label>
-      <UiText>{{ t('Expense currency') }} · {{ currency }}</UiText>
       <ReceiptPhotos
-        v-if="receipt"
+        v-if="debt.receipt?.photos.length"
         :debt="debt"
-      />
-      <OperationRateField
-        v-model="manualRate"
-        inverse
-        :currency="currency"
-        :target="debt.rateCurrency ?? state.user?.currency ?? 'EUR'"
       />
       <ReceiptDistribution
         v-if="receipt"
         v-model="receipt"
-        :total="values.amount"
+        v-model:people="people"
+        :total="amount"
         :currency="currency"
-        :people="receiptPeople"
+        :debt-id="debt.id"
         :saved-shares="savedShares"
       >
         <template #total>

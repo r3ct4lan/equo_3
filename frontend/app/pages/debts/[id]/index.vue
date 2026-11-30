@@ -55,7 +55,7 @@ const { t } = useTranslation()
       </UiDescriptionList>
       <template v-if="debt.receipt">
         <UiText variant="heading2">
-          {{ t('Receipt items') }}
+          {{ debt.receipt.uploadId ? t('Receipt items') : t('Items') }}
         </UiText>
         <ul class="stack">
           <li
@@ -78,6 +78,7 @@ const { t } = useTranslation()
           {{ t('Discount') }} · {{ formatMoney(debt.receipt.discount, debt.currency, locale) }}
         </UiText>
         <ReceiptPhotos
+          v-if="debt.receipt.photos.length"
           :debt="debt"
           :etag="etag"
           removable

@@ -45,18 +45,20 @@ test('UI-005: participant selection, keyboard search and themes use the shared m
   await expect(page.getByRole('combobox', { name: 'Share with', exact: true })).toHaveAttribute('aria-expanded', 'false')
   const share = page.locator('.people-picker').first()
   const input = share.getByRole('combobox')
+  await expect(share.getByRole('listitem')).toContainText('alex@example.test')
   await input.focus()
-  await expect(share.getByRole('option', { name: /^Alex alex@example.test/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(share.getByRole('option', { name: /^Alex alex@example.test/ })).toHaveCount(0)
   await input.press('Tab')
   await expect(share.getByRole('button', { name: 'Load more', exact: true })).toBeFocused()
   await page.keyboard.press('Enter')
-  await expect(share.getByRole('option')).toHaveCount(7)
+  await expect(share.getByRole('option')).toHaveCount(6)
   await share.getByRole('option', { name: 'Sam', exact: true }).click()
   await expect(share.getByRole('button', { name: 'Remove Sam', exact: true })).toBeVisible()
-  await expect(input).toHaveAttribute('aria-expanded', 'true')
+  await expect(input).toHaveAttribute('aria-expanded', 'false')
   await expect(share.getByRole('checkbox')).toHaveCount(0)
+  await input.focus()
   await input.fill('alex@example')
-  await expect(share.getByRole('option')).toHaveCount(1)
+  await expect(share.getByRole('option')).toHaveCount(0)
   await input.press('Escape')
   await expect(input).toHaveAttribute('aria-expanded', 'false')
   await selectOption(page.getByRole('combobox', { name: 'Who paid?', exact: true }), 'kit-sam')
@@ -77,4 +79,52 @@ test('UI-005: participant selection, keyboard search and themes use the shared m
   await page.getByRole('button', { name: 'Disable example form', exact: true }).click()
   await expect(input).toBeDisabled()
   await expect(page.locator('select')).toHaveCount(0)
+})
+
+test('Add participant opens below when the dropdown fits', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 850 })
+  await page.goto('/ui-kit')
+  const picker = page.locator('.people-picker').first()
+  const input = picker.getByRole('combobox')
+  const trigger = picker.locator('.multiselect__tags')
+  const popup = picker.locator('.multiselect__content-wrapper')
+  const selected = picker.locator('.people-picker__selected')
+  await expect(selected).toHaveCSS('max-block-size', '680px')
+  await expect.poll(async () => (await selected.boundingBox())?.height ?? 200).toBeLessThan(200)
+  await page.setViewportSize({ width: 390, height: 210 })
+  await expect(selected).toHaveCSS('max-block-size', '200px')
+  await expect.poll(async () => (await selected.boundingBox())?.height ?? 200).toBeLessThan(200)
+  await page.setViewportSize({ width: 390, height: 850 })
+  await expect(selected).toHaveCSS('overflow-y', 'auto')
+  await expect(selected).toHaveCSS('border-top-style', 'solid')
+  await expect(selected).toHaveCSS('border-bottom-left-radius', '0px')
+  await expect(trigger).toHaveCSS('border-top-left-radius', '0px')
+  await expect.poll(async () => {
+    const list = await selected.boundingBox()
+    const control = await trigger.boundingBox()
+    return list && control ? control.y - list.y - list.height : null
+  }).toBeCloseTo(0, 1)
+
+  async function reserveSpaceBelow(space: number) {
+    await trigger.evaluate((element, room) => window.scrollBy(0, element.getBoundingClientRect().bottom - (window.innerHeight - room)), space)
+  }
+
+  async function placement() {
+    const control = await trigger.boundingBox()
+    const menu = await popup.boundingBox()
+    if (!control || !menu) return null
+    if (menu.y >= control.y + control.height - 1) return 'below'
+    if (menu.y + menu.height <= control.y + 1) return 'above'
+    return 'overlap'
+  }
+
+  await reserveSpaceBelow(275)
+  await input.focus()
+  await expect(picker.getByRole('option')).toHaveCount(5)
+  await expect.poll(placement).toBe('below')
+  await reserveSpaceBelow(96)
+  await expect.poll(placement).toBe('above')
+  await input.fill('Sam')
+  await expect(picker.getByRole('option')).toHaveCount(1)
+  await expect.poll(placement).toBe('below')
 })

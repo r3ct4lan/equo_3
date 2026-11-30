@@ -19,9 +19,7 @@ export interface ReceiptJob {
   photos: number[]
 }
 export type Assignments = Record<string, string | null>
-export type PriceField = 'quantity' | 'unitPrice' | 'amount'
 export interface EditableLine {
-  calculated?: PriceField
   key: string
   name: string
   quantity: string
@@ -32,7 +30,7 @@ export interface EditableLine {
   mergedSeats?: Record<string, number>
 }
 export interface ReceiptDraft {
-  uploadId: string
+  uploadId: string | null
   lines: EditableLine[]
   discount: number
   remainder: Assignments
@@ -48,7 +46,7 @@ export interface ReceiptLine {
   mergedSeats?: Record<string, number>
 }
 export interface Receipt {
-  uploadId: string
+  uploadId: string | null
   lines: ReceiptLine[]
   discount: number
   remainder: Assignments

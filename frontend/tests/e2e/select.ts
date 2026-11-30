@@ -9,6 +9,20 @@ export async function selectOption(input: Locator, value: string): Promise<void>
 
 export async function setPerson(picker: Locator, value: string, selected: boolean): Promise<void> {
   const input = picker.getByRole('combobox')
+  if (await picker.getAttribute('data-selected-list') === 'true') {
+    const row = picker.locator(`[data-participant-id="${value}"]`)
+    if (!selected) {
+      await row.getByRole('button').click()
+      await expect(row).toHaveCount(0)
+    }
+    else if (!await row.count()) {
+      await input.focus()
+      if (await input.inputValue()) await input.fill('')
+      await picker.locator(`[data-value="${value}"]`).click()
+      await expect(row).toBeVisible()
+    }
+    return
+  }
   await input.focus()
   if (await input.inputValue()) await input.fill('')
   const option = picker.locator(`[data-value="${value}"]`)

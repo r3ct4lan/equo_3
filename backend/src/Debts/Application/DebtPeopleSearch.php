@@ -17,11 +17,18 @@ final readonly class DebtPeopleSearch
     }
 
     /** @return array{items:list<array{id:string,name:string,isActive:bool,email:?string}>,pagination:array{nextCursor:?string,hasMore:bool}} */
-    public function page(string $viewer, string $query, ?string $debtId, ?string $cursor): array
+    public function page(string $viewer, string $query, ?string $debtId, ?string $cursor, ?string $ids = null): array
     {
         $query = trim($query);
         if (mb_strlen($query, 'UTF-8') > 100 || 1 !== preg_match('//u', $query) || str_contains($query, "\0")) {
             throw new ApplicationFailure(ApplicationFailureCode::InvalidRequest);
+        }
+        $requested = [];
+        if (null !== $ids) {
+            $requested = explode(',', $ids, 26);
+            if ('' !== $query || null !== $cursor || count($requested) > 25 || !array_all($requested, CreateDebtCommand::isUuid(...))) {
+                throw new ApplicationFailure(ApplicationFailureCode::InvalidRequest);
+            }
         }
         if (null !== $debtId) {
             $debt = CreateDebtCommand::isUuid($debtId) ? $this->debts->find($debtId) : null;
@@ -48,9 +55,11 @@ final readonly class DebtPeopleSearch
                 throw new ApplicationFailure(ApplicationFailureCode::InvalidRequest);
             }
         }
-        $rows = $this->search->search($viewer, $query, $debtId, $name, $id);
-        $hasMore = count($rows) > 5;
-        $rows = array_slice($rows, 0, 5);
+        $rows = $this->search->search($viewer, $query, $debtId, $name, $id, $requested);
+        $hasMore = [] === $requested && count($rows) > 5;
+        if ($hasMore) {
+            $rows = array_slice($rows, 0, 5);
+        }
         $last = $rows[count($rows) - 1] ?? null;
         $next = $hasMore && null !== $last ? rtrim(strtr(base64_encode(json_encode(['name' => $last['sortName'], 'id' => $last['id'], 'binding' => $binding], JSON_THROW_ON_ERROR)), '+/', '-_'), '=') : null;
         $items = array_map(static fn (array $row): array => ['id' => $row['id'], 'name' => $row['name'], 'isActive' => $row['isActive'], 'email' => $row['email']], $rows);

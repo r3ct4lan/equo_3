@@ -15,20 +15,54 @@ import {
 
 import { generateIdempotencyKey } from '~/utils/auth-flow'
 import type { ReceiptDraft, ReceiptJob } from '~/types/receipt'
-import { editableLine, prepareReceipt, receiptAmount } from '~/utils/receipt'
+import { editableLine, itemizedAmount, prepareReceipt, receiptAmount, receiptDebtMembers } from '~/utils/receipt'
 
 const [DefineAmount, AmountField] = createReusableTemplate()
-const scanning = ref(false)
+const [DefinePayer, PayerField] = createReusableTemplate()
+const splitMethod = ref<'equal' | 'items'>('equal')
+const byItems = computed(() => splitMethod.value === 'items')
+const splitMethodId = useId()
 const receipt = ref<ReceiptDraft | null>(null)
-function scan(enabled: boolean) {
-  scanning.value = enabled
+const receiptPeople = ref<BriefUser[]>([])
+const receiptDistribution = useTemplateRef('receiptDistribution')
+const manualItems = ref(false)
+const receiptBusy = ref(false)
+function resetSplitDraft() {
   receipt.value = null
-  currency.value = enabled ? '' : profileCurrency.value
+  receiptPeople.value = []
+  manualItems.value = false
+  receiptBusy.value = false
   values.amount = ''
 }
+function changeSplitMethod(value: string) {
+  if ((value !== 'equal' && value !== 'items') || value === splitMethod.value) return
+  if (splitMethod.value === 'equal') equalCurrency.value = currency.value
+  currency.value = equalCurrency.value || profileCurrency.value
+  splitMethod.value = value
+  resetSplitDraft()
+}
+function replaceReceiptUpload() {
+  if (manualItems.value && receipt.value) receipt.value.uploadId = null
+  else resetSplitDraft()
+}
+async function addManualItem(uploadId: string | null) {
+  if (!byItems.value || receipt.value) return
+  manualItems.value = true
+  receipt.value = { uploadId, lines: [], discount: 0, remainder: {} }
+  await nextTick()
+  await receiptDistribution.value?.openNewItem()
+}
+function attachToManualDraft(uploadId: string) {
+  if (!manualItems.value || !receipt.value) return
+  if (receipt.value.uploadId === null) values.amount = amount.value
+  receipt.value.uploadId = uploadId
+}
 function recognized(job: ReceiptJob, code: string) {
+  if (!byItems.value) return
+  if (code) currency.value = code
+  if (manualItems.value && receipt.value?.lines.length) return
+  manualItems.value = false
   receipt.value = { uploadId: job.id, lines: job.draft?.lines.map(row => editableLine(row, code)) ?? [editableLine()], discount: 0, remainder: {} }
-  currency.value = code
   values.amount = job.draft?.total ?? ''
 }
 
@@ -43,6 +77,7 @@ const {
 } = useCurrentUser()
 const profileCurrency = computed(() => state.value.user?.currency ?? 'EUR')
 const currency = ref(profileCurrency.value)
+const equalCurrency = ref('')
 const manualRate = ref<string | null>(null)
 watch(currency, () => {
   manualRate.value = null
@@ -50,8 +85,13 @@ watch(currency, () => {
 const values = reactive({
   title: '', description: '', amount: '', payerId: '', participantIds: [] as string[], includePayerInSplit: true
 })
+const automaticAmount = computed(() => receipt.value?.uploadId === null)
+const amount = computed({
+  get: () => receipt.value?.uploadId === null ? itemizedAmount(receipt.value, currency.value) : values.amount,
+  set: (value: string) => { if (!automaticAmount.value) values.amount = value }
+})
 const selectedPeople = ref<BriefUser[]>([])
-const allocation = computed(() => receipt.value ? prepareReceipt(receipt.value, values.amount, currency.value, selectedPeople.value.map(p => p.id)) : null)
+const allocation = computed(() => receipt.value ? prepareReceipt(receipt.value, amount.value, currency.value) : null)
 const payer = ref<BriefUser[]>([])
 const pending = ref(false)
 const error = ref<ApiClientError | null>(null)
@@ -80,10 +120,17 @@ const errorMessage = computed(() => {
 async function submit(): Promise<void> {
   const viewer = state.value.user?.id
   if (!viewer || state.value.status !== 'authenticated' || pending.value) return
-  if (scanning.value && !attempt && !allocation.value) return
+  if (byItems.value && !attempt && (receiptBusy.value || !allocation.value)) return
   if (!attempt) {
-    const body = payerOptions.value.some(person => person.id === values.payerId)
-      ? debtCommand({ ...values, amount: scanning.value ? moneyInput(receiptAmount(values.amount, currency.value) ?? 0, currency.value) : values.amount, currency: currency.value, participantIds: selectedPeople.value.map(person => person.id).filter(id => id !== values.payerId), includePayerInSplit: selectedPeople.value.some(person => person.id === values.payerId) }, viewer)
+    const split = allocation.value
+      ? receiptDebtMembers(allocation.value.shares, values.payerId, viewer)
+      : {
+          participantIds: selectedPeople.value.map(person => person.id),
+          includePayerInSplit: selectedPeople.value.some(person => person.id === values.payerId)
+        }
+    const submittedAmount = byItems.value ? moneyInput(receiptAmount(amount.value, currency.value) ?? 0, currency.value) : amount.value
+    const body = byItems.value || payerOptions.value.some(person => person.id === values.payerId)
+      ? debtCommand({ ...values, ...split, amount: submittedAmount, currency: currency.value }, viewer)
       : null
     invalid.value = body === null
     if (!body) return
@@ -115,8 +162,8 @@ async function submit(): Promise<void> {
     if (requestGeneration === generation) pending.value = false
   }
 }
-watch(selectedPeople, (selected) => {
-  if (values.payerId !== state.value.user?.id && !selected.some(person => person.id === values.payerId)) {
+watch([byItems, selectedPeople], ([items, selected]) => {
+  if (!items && values.payerId !== state.value.user?.id && !selected.some(person => person.id === values.payerId)) {
     values.payerId = ''
     payer.value = []
   }
@@ -136,13 +183,13 @@ watch([() => state.value.status, () => state.value.user?.id], () => {
   uncertain.value = false
   pending.value = false
   error.value = null
-  scanning.value = false
-  receipt.value = null
+  splitMethod.value = 'equal'
+  resetSplitDraft()
+  equalCurrency.value = ''
   currency.value = profileCurrency.value
   manualRate.value = null
   values.title = ''
   values.description = ''
-  values.amount = ''
   values.participantIds = []
   values.payerId = state.value.user?.id ?? ''
   const self = state.value.user
@@ -159,26 +206,50 @@ const { t } = useTranslation()
 
 <template>
   <div class="stack">
+    <DefinePayer>
+      <DebtPeoplePicker
+        v-model="payer"
+        :label="t('Who paid?')"
+        :disabled="pending || uncertain"
+        :choices="byItems ? undefined : payerOptions"
+        single
+      />
+    </DefinePayer>
     <DefineAmount>
-      <UiField>
-        <UiInput
-          id="debt-amount"
-          v-model="values.amount"
-          :money="!scanning"
-          :digits="currencyDigits(currency)"
-          type="text"
-          inputmode="decimal"
-          :placeholder="scanning ? t('Printed total') : t('Amount')"
-          :aria-label="scanning ? t('Printed total') : t('Amount')"
-          required
-          :aria-invalid="invalid && parseMinorUnits(values.amount, currency) === null"
-          aria-describedby="amount-errors"
-        />
+      <CurrencySelect
+        v-model="currency"
+        :label="t('Expense currency')"
+      >
+        <template #amount>
+          <UiInput
+            id="debt-amount"
+            v-model="amount"
+            :money="!byItems"
+            :digits="currencyDigits(currency)"
+            inputmode="decimal"
+            :placeholder="t('Amount')"
+            :aria-label="t('Amount')"
+            :readonly="automaticAmount"
+            required
+            :aria-invalid="invalid && parseMinorUnits(amount, currency) === null"
+            aria-describedby="amount-errors"
+          />
+        </template>
         <FormFieldError
           id="amount-errors"
           :messages="error?.fieldErrors.totalAmount"
         />
-      </UiField>
+        <OperationRateField
+          v-if="currency"
+          v-model="manualRate"
+          class="optional-field"
+          inverse
+          align-end
+          :currency="currency"
+          :target="profileCurrency"
+        />
+      </CurrencySelect>
+      <PayerField v-if="byItems" />
     </DefineAmount>
     <UiCard
       as="form"
@@ -211,67 +282,50 @@ const { t } = useTranslation()
             :messages="error?.fieldErrors.title"
           />
         </UiField>
-        <AmountField v-if="!receipt" />
+        <UiField>
+          <label :for="splitMethodId">{{ t('Split method') }}</label>
+          <UiSelect
+            :id="splitMethodId"
+            :model-value="splitMethod"
+            :label="t('Split method')"
+            :options="[{ value: 'equal', label: t('Equally') }, { value: 'items', label: t('Itemize') }]"
+            :disabled="pending || uncertain"
+            @update:model-value="changeSplitMethod"
+          />
+        </UiField>
+        <AmountField v-if="!byItems" />
         <DebtPeoplePicker
+          v-if="!byItems"
           v-model="selectedPeople"
           data-testid="expense-people"
+          selected-list
           :label="t('Participants')"
           :disabled="pending || uncertain"
         />
-        <DebtPeoplePicker
-          v-model="payer"
-          :label="t('Who paid?')"
-          :disabled="pending || uncertain"
-          :choices="payerOptions"
-          single
-        />
-        <UiText variant="help">
-          {{ t('Choose yourself or a selected participant as the payer. You must be the payer or a participant.') }}
-        </UiText>
-        <UiButton
-          v-if="!scanning"
-          data-testid="scan-receipt"
-          variant="secondary"
-          @click="scan(true)"
-        >
-          {{ t('Scan receipt') }}
-        </UiButton>
-        <template v-else>
-          <ReceiptScan
-            @ready="recognized"
-            @reset="scan(true)"
-          />
-          <UiButton
-            variant="secondary"
-            @click="scan(false)"
-          >
-            {{ t('Enter an ordinary expense') }}
-          </UiButton>
-        </template>
-        <CurrencySelect
-          v-model="currency"
-          :label="t('Expense currency')"
-        />
-        <OperationRateField
-          v-if="currency"
-          v-model="manualRate"
-          class="optional-field"
-          inverse
-          :currency="currency"
-          :target="profileCurrency"
+        <PayerField v-if="!byItems" />
+        <ReceiptScan
+          v-if="byItems"
+          v-model:busy="receiptBusy"
+          :show-add-item="!receipt"
+          @uploaded="attachToManualDraft"
+          @ready="recognized"
+          @manual="addManualItem"
+          @reset="replaceReceiptUpload"
         />
         <ReceiptDistribution
           v-if="receipt"
+          ref="receiptDistribution"
           v-model="receipt"
-          :total="values.amount"
+          v-model:people="receiptPeople"
+          :total="amount"
           :currency="currency"
-          :people="selectedPeople"
         >
           <template #total>
             <AmountField />
           </template>
         </ReceiptDistribution>
-        <UiText v-if="!scanning && share">
+        <AmountField v-else-if="byItems" />
+        <UiText v-if="!byItems && share">
           {{ t('Each share:') }} {{ formatMoney(share, currency, locale) }}. {{ t('Shares round up to the smallest currency unit.') }}
         </UiText>
         <UiField class="optional-field">
@@ -285,7 +339,7 @@ const { t } = useTranslation()
       </fieldset>
       <UiButton
         type="submit"
-        :disabled="pending || (scanning && !allocation && !uncertain)"
+        :disabled="pending || (byItems && (receiptBusy || !allocation) && !uncertain)"
         :pending="pending"
       >
         {{ pending ? t('Saving expense…') : uncertain ? t('Retry same expense') : t('Create expense') }}

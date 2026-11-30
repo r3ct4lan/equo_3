@@ -32,7 +32,7 @@ final class ReceiptStorageTest extends KernelTestCase
             $key = Uuid::v4()->toRfc4122();
             $upload = $store->prepare($owner, $key, $images);
             self::assertSame($upload, $store->prepare($owner, $key, $images));
-            self::assertSame($images, $store->draftPhotos($upload, $owner));
+            self::assertSame(array_combine([1, 2, 3], $images), $store->draftPhotos($upload, $owner));
             try {
                 $store->draftPhotos($upload, $other);
                 self::fail('Foreign draft visible');
@@ -54,6 +54,9 @@ final class ReceiptStorageTest extends KernelTestCase
             self::assertIsArray($draft);
             self::assertArrayHasKey('currency', $draft);
             self::assertNull($draft['currency']);
+            $store->removeDraftPhoto($upload, $owner, 2);
+            self::assertSame([1, 3], $store->status($upload, $owner)['photos']);
+            self::assertSame($draft, $store->status($upload, $owner)['draft']);
             $debt = Uuid::v4()->toRfc4122();
             $db->insert('debt', ['id' => $debt, 'title' => 'Lunch', 'payer_id' => $owner, 'created_by_id' => $owner, 'total_amount' => 2400, 'created_at' => 'now']);
             try {
@@ -66,7 +69,8 @@ final class ReceiptStorageTest extends KernelTestCase
             $expired = $store->prepare($other, $key, $images);
             $db->executeStatement("UPDATE receipt_upload SET created_at=now()-interval '2 days' WHERE id IN (?,?)", [$upload, $expired]);
             (new TechnicalDataCleanup($db))->run(10);
-            self::assertSame([1, 2, 3], $store->photoNumbers($debt));
+            self::assertSame([1, 3], $store->photoNumbers($debt));
+            self::assertSame($images[2], $store->photo($debt, 3));
             self::assertFalse($db->fetchOne('SELECT id FROM receipt_upload WHERE id=?', [$expired]));
         } finally {
             $db->rollBack();

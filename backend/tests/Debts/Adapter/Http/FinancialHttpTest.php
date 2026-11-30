@@ -85,6 +85,32 @@ final class FinancialHttpTest extends WebTestCase
         self::assertSame($before, array_map(fn (string $table): int => (int) $this->db->fetchOne('SELECT count(*) FROM '.$table), ['debt', 'connect', 'transfer']));
     }
 
+    public function testDetachingDraftPhotosIsPrivateAndKeepsTheOtherPhotoNumbers(): void
+    {
+        $path = '/api/v1/debts/receipt-uploads';
+        $image = 'data:image/png;base64,'.base64_encode((string) file_get_contents(__DIR__.'/../../receipts/coffee-1.png'));
+        $this->request('POST', $path, 0, ['photos' => [$image, $image]], Uuid::v4()->toRfc4122());
+        $draft = $path.'/'.$this->body()['id'];
+
+        $this->request('DELETE', $draft.'/photos/1', 1);
+        self::assertResponseStatusCodeSame(404);
+        $this->request('DELETE', $draft.'/photos/1', 0);
+        self::assertResponseStatusCodeSame(204);
+        $this->request('DELETE', $draft.'/photos/1', 0);
+        self::assertResponseStatusCodeSame(204);
+        $this->request('GET', $draft.'/photos/1', 0);
+        self::assertResponseStatusCodeSame(404);
+        $this->request('GET', $draft.'/photos/2', 0);
+        self::assertSame($image, $this->body()['image']);
+        $this->request('GET', $draft, 0);
+        self::assertSame([2], $this->body()['photos']);
+
+        $this->request('DELETE', $draft.'/photos/2', 0);
+        self::assertResponseStatusCodeSame(204);
+        $this->request('GET', $draft, 0);
+        self::assertSame([], $this->body()['photos']);
+    }
+
     public function testCreateAndReadReceiptWithIndividualShares(): void
     {
         $image = 'data:image/png;base64,'.base64_encode((string) file_get_contents(__DIR__.'/../../receipts/coffee-1.png'));
@@ -134,6 +160,38 @@ final class FinancialHttpTest extends WebTestCase
         self::assertResponseIsSuccessful();
         $this->request('GET', $path.'/photos/1', 1);
         self::assertResponseStatusCodeSame(404);
+    }
+
+    public function testCreateAndReviseItemsWithoutReceiptPhotos(): void
+    {
+        [$author, $peer] = $this->users;
+        $line = ['name' => 'Coffee', 'quantity' => '1', 'unitPrice' => 1000, 'amount' => 1000, 'assignments' => [$author => null, $peer => null]];
+        $receipt = ['uploadId' => null, 'lines' => [$line], 'discount' => 0, 'remainder' => []];
+        $command = array_replace($this->command(), ['totalAmount' => 1000, 'currency' => 'EUR', 'participantIds' => [$peer], 'receipt' => $receipt]);
+        $key = Uuid::v4()->toRfc4122();
+
+        $this->request('POST', '/api/v1/debts', 0, $command, $key);
+        self::assertResponseStatusCodeSame(201);
+        $debt = $this->body();
+        self::assertSame([], $debt['receipt']['photos']);
+        self::assertNull($debt['receipt']['uploadId']);
+        $this->request('POST', '/api/v1/debts', 0, $command, $key);
+        self::assertSame($debt['id'], $this->body()['id']);
+
+        $path = '/api/v1/debts/'.$debt['id'];
+        $this->request('GET', $path, 1);
+        self::assertResponseIsSuccessful();
+        self::assertEquals([$line], $this->body()['receipt']['lines']);
+        $this->request('GET', $path.'/photos/1', 1);
+        self::assertResponseStatusCodeSame(404);
+
+        unset($command['payerId']);
+        $command['receipt']['lines'][0]['assignments'] = [$peer => null];
+        $this->request('PUT', $path, 0, $command, etag: '"1"');
+        self::assertResponseIsSuccessful();
+        self::assertSame(2, $this->body()['version']);
+        self::assertEquals([$peer => null], $this->body()['receipt']['lines'][0]['assignments']);
+        self::assertSame([], $this->body()['receipt']['photos']);
     }
 
     public function testChangingOnlyReceiptAssignmentsReconcilesOneHistoricalPayment(): void
@@ -419,6 +477,11 @@ final class FinancialHttpTest extends WebTestCase
         self::assertSame($this->users[2].'@example.test', $this->body()['items'][0]['email']);
         $this->request('GET', '/api/v1/debt-people?q=Financial%20person%203', 0);
         self::assertSame([], $this->body()['items']);
+        $this->request('GET', '/api/v1/debt-people?ids='.implode(',', [$this->users[0], $this->users[2], $this->users[3]]), 0);
+        self::assertResponseStatusCodeSame(200);
+        self::assertSame([$this->users[0], $this->users[2]], array_column($this->body()['items'], 'id'));
+        self::assertSame([null, $this->users[2].'@example.test'], array_column($this->body()['items'], 'email'));
+        self::assertSame(['nextCursor' => null, 'hasMore' => false], $this->body()['pagination']);
         $this->request('GET', '/api/v1/debt-people?q=%25', 0);
         self::assertSame([], $this->body()['items']);
         $this->db->update('app_user', ['is_active' => 0], ['id' => $this->users[2]]);
@@ -427,6 +490,14 @@ final class FinancialHttpTest extends WebTestCase
         $this->request('GET', '/api/v1/debt-people?q=Financial%20person%202&debtId='.$debt['id'], 0);
         self::assertResponseStatusCodeSame(200);
         self::assertFalse($this->body()['items'][0]['isActive']);
+        $this->request('GET', '/api/v1/debt-people?ids='.$this->users[2].'&debtId='.$debt['id'], 0);
+        self::assertResponseStatusCodeSame(200);
+        self::assertSame($this->users[2], $this->body()['items'][0]['id']);
+        self::assertFalse($this->body()['items'][0]['isActive']);
+        $this->request('GET', '/api/v1/debt-people?ids='.$this->users[2].'&debtId='.$debt['id'], 1);
+        $this->failure(404, 'DEBT_NOT_AVAILABLE');
+        $this->request('GET', '/api/v1/debt-people?ids=invalid', 0);
+        $this->failure(400, 'INVALID_REQUEST');
         $this->request('GET', '/api/v1/debt-people?debtId='.$debt['id'], 1);
         $this->failure(404, 'DEBT_NOT_AVAILABLE');
         $this->request('GET', '/api/v1/debt-people?viewerId='.$this->users[1], 0);

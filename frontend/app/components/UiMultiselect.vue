@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useEventListener } from '@vueuse/core'
 import Multiselect from 'vue-multiselect'
 import type { SelectOption } from '~/types/ui'
 
@@ -10,13 +11,15 @@ const props = withDefaults(defineProps<{
   multiple?: boolean
   detailed?: boolean
   internalSearch?: boolean
+  clearSearchOnSelect?: boolean
+  preferBelow?: boolean
   loading?: boolean
   disabled?: boolean
   required?: boolean
   placeholder?: string
   emptyText?: string
   selectedLabel?: string
-}>(), { id: undefined, multiple: false, detailed: false, internalSearch: true, loading: false, disabled: false, required: false, placeholder: 'Type to search', emptyText: 'No options found', selectedLabel: undefined })
+}>(), { id: undefined, multiple: false, detailed: false, internalSearch: true, clearSearchOnSelect: false, preferBelow: false, loading: false, disabled: false, required: false, placeholder: 'Type to search', emptyText: 'No options found', selectedLabel: undefined })
 const model = defineModel<SelectOption | SelectOption[] | null>({ default: null })
 const emit = defineEmits<{ open: [], close: [], search: [query: string] }>()
 const attrs = useAttrs()
@@ -24,9 +27,11 @@ const { t } = useTranslation()
 const generatedId = useId()
 const inputId = computed(() => props.id ?? generatedId)
 const root = useTemplateRef<HTMLElement>('root')
-const select = useTemplateRef<{ activate: () => void, deactivate: () => void }>('select')
+const select = useTemplateRef<{ activate: () => void, deactivate: () => void, maxHeight: number, optimizedHeight: number }>('select')
 const open = ref(false)
 const optionHeight = ref(40)
+const dropdownDirection = ref<'above' | 'below'>('below')
+const positionWindow = computed(() => props.preferBelow && open.value ? window : undefined)
 
 function blocked(): boolean {
   return props.disabled || !!root.value?.closest('fieldset:disabled')
@@ -64,6 +69,42 @@ function onBlur(event: FocusEvent): void {
 function onFocusOut(event: FocusEvent): void {
   if (!(event.relatedTarget instanceof Node) || !root.value?.contains(event.relatedTarget)) close()
 }
+
+function positionDropdown(): void {
+  const currentWindow = positionWindow.value
+  const multiselect = select.value
+  const control = root.value
+  if (!currentWindow || !multiselect || !control) return
+  const popup = control.querySelector<HTMLElement>('.multiselect__content-wrapper')
+  const contents = popup?.firstElementChild
+  if (!popup || !contents) return
+
+  const viewport = currentWindow.visualViewport
+  const viewportTop = viewport?.offsetTop ?? 0
+  const viewportBottom = viewportTop + (viewport?.height ?? currentWindow.innerHeight)
+  const { top, bottom, left, width } = control.getBoundingClientRect()
+  const above = Math.max(0, top - viewportTop)
+  const below = Math.max(0, viewportBottom - bottom)
+  const popupHeight = Math.min(multiselect.maxHeight, contents.getBoundingClientRect().height + popup.offsetHeight - popup.clientHeight)
+  const openAbove = below < popupHeight && above > below
+  dropdownDirection.value = openAbove ? 'above' : 'below'
+
+  if (control.closest('dialog')) {
+    // Fixed positioning escapes the dialog's scroll area while keeping the options inside its focus trap.
+    Object.assign(popup.style, {
+      position: 'fixed',
+      inset: `${openAbove ? top : bottom}px auto auto ${left}px`,
+      width: `${width}px`,
+      transform: openAbove ? 'translateY(-100%)' : ''
+    })
+  }
+  // Multiselect also uses this height to keep keyboard selection in view.
+  multiselect.optimizedHeight = Math.floor(Math.min(multiselect.maxHeight, openAbove ? above : below))
+}
+
+useEventListener(positionWindow, ['scroll', 'resize'], positionDropdown, { capture: true, passive: true })
+useEventListener(() => positionWindow.value?.visualViewport, ['scroll', 'resize'], positionDropdown, { passive: true })
+
 function syncInput(): void {
   const input = root.value?.querySelector('input')
   if (!input) return
@@ -87,7 +128,10 @@ function syncInput(): void {
   if (height) optionHeight.value = Math.ceil(height)
 }
 onMounted(syncInput)
-onUpdated(syncInput)
+onUpdated(() => {
+  syncInput()
+  positionDropdown()
+})
 watch(() => props.disabled, (disabled) => {
   if (disabled) close()
 })
@@ -117,7 +161,8 @@ defineExpose({ focus: () => root.value?.querySelector('input')?.focus(), close }
       :multiple="multiple"
       :internal-search="internalSearch"
       :close-on-select="!multiple"
-      :clear-on-select="false"
+      :clear-on-select="clearSearchOnSelect"
+      :open-direction="preferBelow ? dropdownDirection : undefined"
       :preserve-search="true"
       :loading="loading"
       :disabled="disabled"
