@@ -7,7 +7,7 @@ import { toApiClientError, type ApiClientError } from '~/utils/api-error'
 
 const { locale } = useLocale()
 
-const props = defineProps<{ connect: ConnectView }>()
+const props = defineProps<{ connect: ConnectView, initialShare?: TransferView }>()
 const emit = defineEmits<{ created: [transfer: TransferView], reload: [] }>()
 const { $auth } = useNuxtApp()
 const { state } = useCurrentUser()
@@ -18,7 +18,7 @@ const quote = ref<string | null>(null)
 const selectedShare = ref<TransferView | null>(null)
 const direction = ref('you')
 const amount = ref('')
-const relatedShare = ref('')
+const relatedShare = ref(props.initialShare?.id ?? '')
 const pending = ref(false)
 const uncertain = ref(false)
 const invalid = ref(false)
@@ -36,6 +36,8 @@ function selectShare(share: TransferView): void {
   currency.value = share.currency ?? 'EUR'
   amount.value = moneyInput(share.remainingAmount ?? share.amount, currency.value)
 }
+if (props.initialShare) selectShare(props.initialShare)
+
 watch(direction, () => {
   relatedShare.value = ''
   selectedShare.value = null
@@ -150,6 +152,7 @@ const { t } = useTranslation()
         v-model="relatedShare"
         :connect-id="connect.id"
         :sender-id="senderId"
+        :initial-share="initialShare"
         @selected="selectShare"
       />
       <CurrencySelect

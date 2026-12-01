@@ -385,6 +385,10 @@ nav {
   animation: spin var(--duration-spin) linear infinite;
 }
 
+.button--danger {
+  color: color-mix(in srgb, var(--color-error) 50%, var(--color-text));
+}
+
 .button[aria-disabled="true"] {
   pointer-events: none;
   cursor: not-allowed;
@@ -1169,4 +1173,163 @@ strong, label, legend {
   &:hover {
     color: var(--color-primary);
   }
+}
+
+.expense-detail {
+  display: grid;
+  gap: var(--space-6);
+  max-width: var(--panel-width);
+  overflow-wrap: anywhere;
+}
+
+.expense-detail__back {
+  padding-inline-start: 0;
+}
+
+.expense-detail__back,
+.expense-detail__link {
+  color: color-mix(in srgb, var(--color-link) 52%, var(--color-text));
+  text-decoration: underline;
+  text-underline-offset: var(--space-1);
+}
+
+.expense-detail__header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-3);
+}
+
+.expense-detail__actions {
+  display: flex;
+  align-items: start;
+  gap: var(--space-2);
+}
+
+.expense-detail__title {
+  margin-block-end: var(--space-2);
+}
+
+.expense-detail__support,
+.expense-detail__metadata dt {
+  color: color-mix(in srgb, var(--color-text) 78%, var(--color-muted));
+}
+
+.expense-detail__summary {
+  gap: var(--space-4);
+}
+
+.expense-detail__total,
+.expense-detail__description {
+  margin: 0;
+}
+
+.expense-detail__metadata {
+  gap: var(--space-2) var(--space-4);
+  padding-block-start: var(--space-3);
+  border-block-start: var(--border-width) solid var(--color-border);
+}
+
+.expense-detail__metadata > div {
+  display: block;
+  padding: 0;
+  border: 0;
+}
+
+.expense-detail__metadata dt {
+  font-size: var(--font-help);
+  font-weight: var(--weight-medium);
+}
+
+.expense-detail__list,
+.expense-detail__roles {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.expense-detail__row {
+  display: grid;
+  gap: var(--space-1) var(--space-3);
+  padding-block: var(--space-3);
+  border-block-start: var(--border-width) solid var(--color-border);
+}
+
+.expense-detail__list > :last-child {
+  border-block-end: var(--border-width) solid var(--color-border);
+}
+
+.expense-detail__line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  align-items: start;
+  gap: var(--space-3);
+}
+
+.expense-detail__participant-line {
+  grid-template-columns: minmax(0, 1fr) fit-content(65%);
+  gap: var(--space-2);
+}
+
+.expense-detail__participant-amount {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+
+.expense-detail__payment-trigger {
+  background-color: color-mix(in srgb, var(--color-success) 16%, var(--background));
+  color: color-mix(in srgb, var(--color-success) 35%, var(--color-text));
+}
+
+.expense-detail__payment-trigger:hover {
+  background-color: color-mix(in srgb, var(--color-success) 24%, var(--background));
+}
+
+@variant max-sm {
+  .expense-detail__payment-trigger {
+    min-height: var(--space-8);
+  }
+
+  .expense-detail__participant-amount {
+    flex-direction: column;
+    align-items: flex-end;
+  }
+
+  .expense-detail__participant-amount > .expense-detail__money {
+    order: -1;
+  }
+}
+
+.expense-detail__name {
+  font-weight: var(--font-weight-semibold);
+}
+
+.expense-detail__money {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.expense-detail__roles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--font-help);
+}
+
+.expense-detail__notes,
+.expense-detail__photos {
+  margin-block-start: var(--space-3);
+}
+
+.expense-detail__notes {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.expense-detail__participants-title {
+  margin-block-end: var(--space-2);
 }

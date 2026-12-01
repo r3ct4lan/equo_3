@@ -3186,7 +3186,7 @@ test('three receipt photos produce one lunch with private photos and a €14 sha
     const guest = await context.newPage()
     const guestAccess = await login(guest, await createActiveUser(request))
     const friend = await profileId(request, guestAccess)
-    await connectForTelegramScenario(request, authorAccess, guestAccess)
+    const connectId = await connectForTelegramScenario(request, authorAccess, guestAccess)
     await page.goto('/debts/new')
     await selectOption(page.getByRole('combobox', { name: 'Split method', exact: true }), 'items')
     await page.getByLabel('Receipt photos').setInputFiles([1, 2, 3].map(n => '/workspace/receipts/lunch-' + n + '.png'))
@@ -3199,8 +3199,9 @@ test('three receipt photos produce one lunch with private photos and a €14 sha
     for (const index of [2, 3]) await assignItem(page, index, [author, friend])
     await page.getByRole('button', { name: 'Create expense', exact: true }).click()
     await expect(page).toHaveURL(/\/debts\/[0-9a-f-]+$/u)
+    await guest.setViewportSize({ width: 390, height: 844 })
     await guest.goto(page.url())
-    await expect(guest.getByText(/Remaining share €14.00/u)).toBeVisible()
+    await expect(guest.getByText(/Remaining share €14.00/u)).toHaveCount(0)
     await expect(guest.getByTestId('saved-receipt-photo')).toHaveCount(3)
     await guest.getByRole('button', { name: 'Photo 2', exact: true }).click()
     const canvas = guest.locator('.viewer-canvas')
@@ -3214,7 +3215,87 @@ test('three receipt photos produce one lunch with private photos and a €14 sha
     await expect(page.getByTestId('saved-receipt-photo')).toHaveCount(2)
     await guest.reload()
     await expect(guest.getByTestId('saved-receipt-photo')).toHaveCount(2)
-    await expect(guest.getByText(/Remaining share €14.00/u)).toBeVisible()
+    await expect(guest.getByText(/Remaining share €14.00/u)).toHaveCount(0)
+
+    const paymentTrigger = guest.getByRole('button', { name: 'Pay', exact: true })
+    await expect(page.getByRole('button', { name: 'Pay', exact: true })).toHaveCount(0)
+    const ownName = guest.getByRole('link', { name: /\(you\)$/u })
+    const sharePath = await ownName.getAttribute('href')
+    expect(sharePath).toMatch(/^\/transfers\/[0-9a-f-]+$/u)
+    await ownName.click()
+    await expect(guest).toHaveURL(baseUrl + sharePath)
+    await guest.goBack()
+    await guest.setViewportSize({ width: 320, height: 844 })
+    await expect(paymentTrigger).toBeVisible()
+    const triggerBounds = await paymentTrigger.boundingBox()
+    const amountBounds = await guest.locator('.expense-detail__participant-amount').filter({ has: paymentTrigger }).locator('.expense-detail__money').boundingBox()
+    expect(triggerBounds!.height).toBe(32)
+    expect(triggerBounds!.y).toBeGreaterThanOrEqual(amountBounds!.y + amountBounds!.height)
+
+    await paymentTrigger.click()
+    const paymentDialog = guest.getByRole('dialog', { name: 'Record a payment' })
+    await expect(paymentDialog.getByRole('textbox', { name: 'Payment amount in EUR' })).toHaveValue('14.00')
+    await expect(paymentDialog.locator('.multiselect__single').filter({ hasText: 'Lunch from a receipt' })).toBeVisible()
+    await guest.keyboard.press('Escape')
+    await expect(paymentDialog).toHaveCount(0)
+    await expect(paymentTrigger).toBeFocused()
+
+    await paymentTrigger.click()
+    await paymentDialog.getByRole('textbox', { name: 'Payment amount in EUR' }).fill('4.00')
+    const transferPath = '/api/v1/connects/' + connectId + '/transfers'
+    let firstKey = ''
+    let firstBody = ''
+    let recordedId = ''
+    await guest.route('**' + transferPath, async (route) => {
+      firstKey = route.request().headers()['idempotency-key'] ?? ''
+      firstBody = route.request().postData() ?? ''
+      const response = await route.fetch()
+      expect(response.status()).toBe(201)
+      recordedId = (await response.json() as { id: string }).id
+      await route.abort('failed')
+    }, { times: 1 })
+    await paymentDialog.getByRole('button', { name: 'Record payment', exact: true }).click()
+    await expect(paymentDialog.getByRole('alert')).toContainText('The result is not confirmed')
+
+    await guest.keyboard.press('Escape')
+    await expect(paymentDialog).toHaveCount(0)
+    await paymentTrigger.click()
+    const retryPayment = paymentDialog.getByRole('button', { name: 'Retry same payment', exact: true })
+    await expect(retryPayment).toBeFocused()
+    await paymentDialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(paymentDialog).toHaveCount(0)
+    await paymentTrigger.click()
+    await expect(retryPayment).toBeFocused()
+    const retryResponse = guest.waitForResponse(response => response.request().method() === 'POST'
+      && new URL(response.url()).pathname === transferPath)
+    await retryPayment.click()
+    const replay = await retryResponse
+    expect(replay.status()).toBe(201)
+    expect(firstKey.length > 0 && replay.request().headers()['idempotency-key'] === firstKey).toBe(true)
+    expect(replay.request().postData() === firstBody).toBe(true)
+    expect((await replay.json() as { id: string }).id).toBe(recordedId)
+    const history = await request.get(baseUrl + transferPath, { headers: { Authorization: 'Bearer ' + guestAccess } })
+    expect(history.ok()).toBe(true)
+    const relatedId = sharePath?.split('/').at(-1)
+    const { items } = await history.json() as { items: { id: string, relatedTransferId: string | null }[] }
+    expect(items.filter(item => item.relatedTransferId === relatedId).map(item => item.id)).toEqual([recordedId])
+    await expect(guest.getByRole('heading', { name: 'Participants', exact: true })).toBeFocused()
+    await expect(guest.getByText(/Remaining share €10.00/u)).toBeVisible()
+
+    await paymentTrigger.click()
+    await expect(paymentDialog.getByRole('textbox', { name: 'Payment amount in EUR' })).toHaveValue('10.00')
+    const saved = guest.waitForResponse(response => response.request().method() === 'POST'
+      && /\/api\/v1\/connects\/[^/]+\/transfers$/u.test(new URL(response.url()).pathname))
+    await paymentDialog.getByRole('button', { name: 'Record payment', exact: true }).click()
+    const payment = await saved
+    expect(payment.status()).toBe(201)
+    expect(payment.request().postDataJSON()).toMatchObject({
+      senderId: friend, receiverId: author, amount: 1000, currency: 'EUR', relatedTransferId: sharePath?.split('/').at(-1)
+    })
+    await expect(guest.getByText('Payment recorded.', { exact: true })).toBeVisible()
+    await expect(guest.getByText(/Remaining share €0.00/u)).toBeVisible()
+    await expect(paymentTrigger).toHaveCount(0)
+    await expect(guest.getByRole('heading', { name: 'Participants', exact: true })).toBeFocused()
   }
   finally {
     await context.close()

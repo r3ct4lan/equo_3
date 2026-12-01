@@ -1,13 +1,19 @@
 <script setup lang="ts">
 import type { TransferView } from '~/types/finance'
 
-const props = defineProps<{ connectId: string, senderId: string }>()
+const props = defineProps<{ connectId: string, senderId: string, initialShare?: TransferView }>()
 const emit = defineEmits<{ selected: [share: TransferView] }>()
 const model = defineModel<string>({ default: '' })
 const { items, pending, loaded, cursor, error, load } = useFinancialList<TransferView>(
   () => '/v1/connects/' + encodeURIComponent(props.connectId) + '/transfers'
 )
-const shares = computed(() => items.value.filter(item => item.type === 'DEBT_SHARE' && !item.isDeleted && item.receiver.id === props.senderId))
+const shares = computed(() => {
+  const initial = props.initialShare
+  const available = items.value.filter(item => item.type === 'DEBT_SHARE' && !item.isDeleted && item.receiver.id === props.senderId)
+  return initial?.receiver.id === props.senderId && !items.value.some(item => item.id === initial.id)
+    ? [initial, ...available]
+    : available
+})
 
 const { t } = useTranslation()
 </script>

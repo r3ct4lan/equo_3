@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { RiDeleteBinLine } from '@remixicon/vue'
 import type { DialogTarget, FocusTarget } from '~/types/ui'
 import { ApiClientError, toApiClientError, type ApiClientError as ApiError } from '~/utils/api-error'
 import { validDebtEtag } from '~/utils/debt-update'
@@ -68,24 +69,21 @@ const { t } = useTranslation()
 </script>
 
 <template>
-  <section
-    class="stack"
-    aria-labelledby="remove-expense-title"
-  >
-    <UiText
-      id="remove-expense-title"
-      variant="heading2"
-    >
-      {{ t('Remove expense') }}
-    </UiText>
-    <UiText>{{ t('This removes its automatic shares from every balance. Payment history remains available.') }}</UiText>
+  <div>
     <UiButton
       v-if="!confirming && !blocked"
       ref="trigger"
       variant="danger"
+      size="icon"
+      :aria-label="t('Remove expense')"
+      :title="t('Remove expense')"
+      aria-haspopup="dialog"
       @click="openConfirmation"
     >
-      {{ t('Remove expense') }}
+      <RiDeleteBinLine
+        aria-hidden="true"
+        focusable="false"
+      />
     </UiButton>
     <UiDialog
       v-if="confirming"
@@ -107,6 +105,7 @@ const { t } = useTranslation()
           {{ t('Remove this expense permanently?') }}
         </UiText>
         <UiText id="remove-confirm-description">
+          {{ t('This removes its automatic shares from every balance. Payment history remains available.') }}
           {{ t('This cannot be undone. The saved expense and participant list will remain read-only.') }}
         </UiText>
         <FormErrorSummary
@@ -148,5 +147,5 @@ const { t } = useTranslation()
     >
       {{ t('Reload expense') }}
     </UiButton>
-  </section>
+  </div>
 </template>
