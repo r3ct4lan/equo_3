@@ -43,6 +43,7 @@ final readonly class ExpenseAllocation
 
     /** @param Split $split
      * @param list<string> $users
+     *
      * @return array<string,int>
      */
     public function shares(array $split, int $total, array $users): array
@@ -60,6 +61,7 @@ final readonly class ExpenseAllocation
 
     /** @param Split $split
      * @param list<string> $users
+     *
      * @return Split
      */
     public static function retain(array $split, array $users): array

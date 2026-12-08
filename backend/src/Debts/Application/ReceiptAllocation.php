@@ -96,6 +96,7 @@ final readonly class ReceiptAllocation
         if (!is_array($seats) || !is_array($saved) || !is_array($row['assignments'] ?? null)) {
             throw new ApplicationFailure(ApplicationFailureCode::ValidationError);
         }
+        $saved = array_intersect_key($saved, $row['assignments']);
         ksort($seats);
         ksort($saved);
         if ($seats !== $saved || array_diff_key($seats, $row['assignments'])) {

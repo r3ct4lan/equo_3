@@ -5,6 +5,7 @@ import { updateDebtCommand, validDebtEtag } from '~/utils/debt-update'
 import { formatMoney, moneyInput, currencyDigits, parseMinorUnits, splitShare } from '~/utils/money'
 import { toApiClientError, type ApiClientError } from '~/utils/api-error'
 
+import { expenseSplitOptions, isWeightedSplit, resolveSplit, sameSplit, splitInput, type ExpenseSplitMethod, type SplitInputs } from '~/utils/expense-split'
 import type { ReceiptDraft } from '~/types/receipt'
 import { editReceipt, itemizedAmount, prepareReceipt, receiptDebtMembers } from '~/utils/receipt'
 
@@ -23,6 +24,16 @@ const currency = computed(() => props.debt.currency ?? 'EUR')
 const manualRate = ref(props.debt.manualRate ?? null)
 const people = ref<BriefUser[]>([])
 const receipt = ref<ReceiptDraft | null>(null)
+const splitMethod = ref<ExpenseSplitMethod>('equal')
+const splitInputs = ref<SplitInputs>({})
+const splitMethodId = useId()
+const weightedMethod = computed(() => isWeightedSplit(splitMethod.value) ? splitMethod.value : null)
+const splitPeople = computed(() => values.includePayerInSplit ? [props.debt.payer, ...people.value] : people.value)
+function changeSplitMethod(method: string) {
+  if ((method !== 'equal' && !isWeightedSplit(method)) || method === splitMethod.value) return
+  splitMethod.value = method
+  splitInputs.value = {}
+}
 const automaticAmount = computed(() => receipt.value?.uploadId === null
   && !props.debt.receipt?.discount && !Object.keys(props.debt.receipt?.remainder ?? {}).length)
 const amount = computed({
@@ -36,6 +47,16 @@ const split = computed(() => allocation.value
       participantIds: values.participantIds,
       includePayerInSplit: values.includePayerInSplit
     })
+const ordinarySplit = computed(() => {
+  const method = weightedMethod.value
+  if (!method) return null
+  const assigned = resolveSplit(method, parseMinorUnits(amount.value, currency.value), splitPeople.value.map(person => person.id), splitInputs.value, currency.value, false).values
+  if (!assigned || !Object.entries(assigned).some(([id, share]) => id !== props.debt.payer.id && (share > 0 || id === props.debt.createdBy.id))) return null
+  return { method, values: assigned }
+})
+const originalOrdinaryShares = computed(() => ordinarySplit.value && !splitChanged.value && sameSplit(ordinarySplit.value, props.debt.split)
+  ? Object.fromEntries(props.debt.participants.map(person => [person.user.id, person.shareAmount]))
+  : undefined)
 const pending = ref(false)
 const blocked = ref(false)
 const invalid = ref(false)
@@ -77,8 +98,10 @@ async function submit(): Promise<void> {
   if (!viewer || state.value.status !== 'authenticated' || pending.value || blocked.value || !validDebtEtag(props.etag)) return
   const command = updateDebtCommand(props.debt, { ...values, ...split.value, amount: amount.value }, viewer)
   invalid.value = !command
-  if (!command || (receipt.value && !allocation.value)) return
+  if (!command || (receipt.value && !allocation.value) || (weightedMethod.value && !ordinarySplit.value)) return
   if (allocation.value) command.receipt = allocation.value.receipt
+  else if (ordinarySplit.value) command.split = ordinarySplit.value
+  else if (props.debt.split) command.split = { method: 'equal' }
   if (manualRate.value !== (props.debt.manualRate ?? null)) command.manualRate = manualRate.value
   const requestGeneration = generation
   pending.value = true
@@ -101,6 +124,8 @@ async function submit(): Promise<void> {
 function clear(): void {
   ++generation
   receipt.value = null
+  splitMethod.value = 'equal'
+  splitInputs.value = {}
   people.value = []
   values.title = ''
   values.description = ''
@@ -120,6 +145,11 @@ function reset(): void {
   values.amount = moneyInput(props.debt.totalAmount, props.debt.currency)
   values.participantIds = props.debt.participants.filter(p => !p.isPayer).map(p => p.user.id)
   values.includePayerInSplit = props.debt.includePayerInSplit
+  const originalSplit = props.debt.split
+  if (originalSplit) {
+    splitMethod.value = originalSplit.method
+    splitInputs.value = Object.fromEntries(Object.entries(originalSplit.values).map(([id, value]) => [id, splitInput(originalSplit.method, value, currency.value)]))
+  }
   receipt.value = props.debt.receipt ? editReceipt(props.debt.receipt, currency.value) : null
   blocked.value = false
   invalid.value = false
@@ -194,6 +224,17 @@ const { t } = useTranslation()
         />
       </UiField>
       <AmountField v-if="!receipt" />
+      <UiField v-if="!receipt">
+        <label :for="splitMethodId">{{ t('Split method') }}</label>
+        <UiSelect
+          :id="splitMethodId"
+          :model-value="splitMethod"
+          :label="t('Split method')"
+          :options="expenseSplitOptions.map(option => ({ value: option.value, label: t(option.label) }))"
+          :disabled="pending || blocked"
+          @update:model-value="changeSplitMethod"
+        />
+      </UiField>
       <UiField>
         <label for="edit-description">{{ t('Description (optional)') }}</label><UiTextarea
           id="edit-description"
@@ -234,7 +275,16 @@ const { t } = useTranslation()
           <AmountField />
         </template>
       </ReceiptDistribution>
-      <UiText v-if="!receipt && share">
+      <ExpenseSplitFields
+        v-if="weightedMethod"
+        v-model="splitInputs"
+        :method="weightedMethod"
+        :total="parseMinorUnits(amount, currency)"
+        :people="splitPeople"
+        :currency="currency"
+        :saved-shares="originalOrdinaryShares"
+      />
+      <UiText v-else-if="!receipt && share">
         {{ t('Each share:') }} {{ formatMoney(share, currency, locale) }}.
         {{ splitChanged ? t('Every current share will be recalculated.') : '' }}
       </UiText>
@@ -244,7 +294,7 @@ const { t } = useTranslation()
     </fieldset>
     <UiButton
       type="submit"
-      :disabled="pending || blocked || !validDebtEtag(etag) || (!!receipt && !allocation)"
+      :disabled="pending || blocked || !validDebtEtag(etag) || (!!receipt && !allocation) || (!!weightedMethod && !ordinarySplit)"
       :pending="pending"
     >
       {{ pending ? t('Saving changes…') : t('Save changes') }}

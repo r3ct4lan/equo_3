@@ -1,3 +1,4 @@
+import type { ExpenseSplit } from '../utils/expense-split'
 import type { Receipt } from './receipt'
 
 export interface BriefUser { id: string, name: string, isActive: boolean }
@@ -23,6 +24,7 @@ export interface DebtSummary extends CurrencyView {
   createdAt: string
 }
 export interface DebtView extends DebtSummary {
+  split?: ExpenseSplit
   receipt?: Receipt & { photos: number[] }
   description: string | null
   createdBy: BriefUser
@@ -33,6 +35,7 @@ export interface DebtView extends DebtSummary {
 export interface CreateDebtBody extends Record<string, unknown> {
   currency?: string
   manualRate?: string | null
+  split?: ExpenseSplit | { method: 'equal' }
   title: string
   description: string | null
   totalAmount: number
@@ -76,6 +79,7 @@ export interface CreateManualTransferBody {
 export interface UpdateDebtBody extends Record<string, unknown> {
   currency?: string
   manualRate?: string | null
+  split?: ExpenseSplit | { method: 'equal' }
   title: string
   description: string | null
   totalAmount: number

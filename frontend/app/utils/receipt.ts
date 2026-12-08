@@ -1,4 +1,5 @@
 import type { Assignments, EditableLine, Receipt, ReceiptDraft, ReceiptLine, RecognizedLine } from '../types/receipt'
+import { resolveSplit, splitFractions, splitInput, type WeightedSplitMethod } from './expense-split.ts'
 import { generateIdempotencyKey } from './auth-flow.ts'
 import { currencyDigits, MAX_AMOUNT_CENTS, moneyInput, parseMinorUnits } from './money.ts'
 
@@ -97,11 +98,14 @@ export function extendedPrice(row: EditableLine, currency: string): string | nul
 }
 
 export function editReceipt(saved: Receipt, currency: string): ReceiptDraft {
+  const inputs = (assignments: ReceiptLine['assignments'], method?: WeightedSplitMethod): Assignments => Object.fromEntries(
+    Object.entries(assignments).map(([id, value]) => [id, method && typeof value === 'number' ? splitInput(method, value, currency) : value === null ? null : String(value)])
+  )
   return {
-    uploadId: saved.uploadId, discount: saved.discount, remainder: { ...saved.remainder }, remainderSeats: saved.remainderSeats,
+    uploadId: saved.uploadId, discount: saved.discount, remainder: inputs(saved.remainder, saved.remainderMethod), remainderMethod: saved.remainderMethod, remainderSeats: saved.remainderSeats,
     lines: saved.lines.map(row => ({
       ...editableLine(), name: row.name, quantity: row.quantity, unitPrice: row.unitPrice === null ? '' : moneyInput(row.unitPrice, currency),
-      amount: moneyInput(row.amount, currency), assignments: { ...row.assignments }, mergedSeats: row.mergedSeats
+      amount: moneyInput(row.amount, currency), assignments: inputs(row.assignments, row.method), method: row.method, mergedSeats: row.mergedSeats
     }))
   }
 }
@@ -121,43 +125,57 @@ export function receiptDebtMembers(shares: Record<string, number>, payerId: stri
   return { participantIds, includePayerInSplit: Object.hasOwn(shares, payerId) }
 }
 
-export function prepareReceipt(draft: ReceiptDraft, totalText: string, currency: string): { receipt: Receipt, shares: Record<string, number> } | null {
+export function prepareReceipt(draft: ReceiptDraft, totalText: string, currency: string, autofill = false): { receipt: Receipt, shares: Record<string, number> } | null {
   const total = receiptAmount(totalText, currency)
   const gap = receiptDifference(draft, totalText, currency)
   if (!total || gap === null || draft.discount !== Math.max(0, -gap) || draft.lines.length > 300 || (draft.uploadId === null && !draft.lines.length)) return null
   const sums = new Map<string, [bigint, bigint]>()
-  function allocate(amount: number, quantity: string, assignments: Assignments, seats?: Record<string, number>): boolean {
+  function add(id: string, amount: bigint, denominator: bigint) {
+    const [a, b] = sums.get(id) ?? [0n, 1n]
+    const numerator = a * denominator + amount * b
+    const divisor = b * denominator
+    const common = gcd(numerator, divisor)
+    sums.set(id, [numerator / common, divisor / common])
+  }
+
+  function allocate(amount: number, quantity: string, assignments: Assignments, method?: WeightedSplitMethod, seats?: Record<string, number>): ReceiptLine['assignments'] | null {
+    if (method) {
+      if (!units(quantity)) return null
+      const resolved = resolveSplit(method, amount, Object.keys(assignments), assignments, currency, autofill).values
+      if (!resolved) return null
+      const values = Object.fromEntries(Object.entries(resolved).filter(([, value]) => amount === 0 || value > 0))
+      for (const [id, numerator, denominator] of splitFractions(amount, method, values)) add(id, numerator, denominator)
+      return values
+    }
     const entries = Object.entries(assignments)
     const allUnits = units(quantity)
-    if (!entries.length || !allUnits) return false
+    if (!entries.length || !allUnits) return null
     const equal = entries[0]![1] === null
     const denominator = equal ? entries.reduce((n, [id]) => n + BigInt(seats?.[id] ?? 1), 0n) : allUnits
     let used = 0n
     for (const [id, value] of entries) {
-      if (equal !== (value === null)) return false
+      if (equal !== (value === null)) return null
       const weight = value === null ? BigInt(seats?.[id] ?? 1) : units(value)
-      if (weight === null) return false
+      if (weight === null) return null
       used += weight
-      const [a, b] = sums.get(id) ?? [0n, 1n]
-      const numerator = a * denominator + BigInt(amount) * weight * b
-      const divisor = b * denominator
-      const common = gcd(numerator, divisor)
-      sums.set(id, [numerator / common, divisor / common])
+      add(id, BigInt(amount) * weight, denominator)
     }
-    return used === denominator
+    return used === denominator ? Object.fromEntries(entries.map(([id, value]) => [id, value?.replace(',', '.') ?? null])) : null
   }
   const lines: ReceiptLine[] = []
   for (const row of draft.lines) {
     const amount = receiptAmount(row.amount, currency)
     const unitPrice = receiptAmount(row.unitPrice, currency)
-    if (row.review || amount === null || (row.unitPrice && unitPrice === null) || !allocate(amount, row.quantity, row.assignments, row.mergedSeats)) return null
-    const assignments = Object.fromEntries(Object.entries(row.assignments).map(([id, value]) => [id, value?.replace(',', '.') ?? null]))
-    lines.push({ name: row.name, quantity: row.quantity.replace(',', '.'), amount, unitPrice, assignments, ...(row.mergedSeats ? { mergedSeats: row.mergedSeats } : {}) })
+    if (row.review || amount === null || (row.unitPrice && unitPrice === null)) return null
+    const assignments = allocate(amount, row.quantity, row.assignments, row.method, row.mergedSeats)
+    if (!assignments) return null
+    lines.push({ name: row.name, quantity: row.quantity.replace(',', '.'), amount, unitPrice, assignments, ...(row.method ? { method: row.method } : {}), ...(row.mergedSeats ? { mergedSeats: row.mergedSeats } : {}) })
   }
-  if (gap > 0 && (draft.remainderReview || !allocate(gap, '1', draft.remainder, draft.remainderSeats))) return null
+  const remainder = gap > 0 ? allocate(gap, '1', draft.remainder, draft.remainderMethod, draft.remainderSeats) : {}
+  if (remainder === null || (gap > 0 && draft.remainderReview)) return null
   const shares = Object.fromEntries([...sums].map(([id, [a, b]]) => {
     const divisor = b * BigInt(total + draft.discount)
     return [id, Number((a * BigInt(total) + divisor - 1n) / divisor)]
   }))
-  return { shares, receipt: { uploadId: draft.uploadId, lines, discount: draft.discount, remainder: gap > 0 ? { ...draft.remainder } : {}, ...(gap > 0 && draft.remainderSeats ? { remainderSeats: draft.remainderSeats } : {}) } }
+  return { shares, receipt: { uploadId: draft.uploadId, lines, discount: draft.discount, remainder, ...(gap > 0 && draft.remainderMethod ? { remainderMethod: draft.remainderMethod } : {}), ...(gap > 0 && draft.remainderSeats ? { remainderSeats: draft.remainderSeats } : {}) } }
 }

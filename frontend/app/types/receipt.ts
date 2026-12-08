@@ -1,3 +1,5 @@
+import type { WeightedSplitMethod } from '../utils/expense-split'
+
 export interface RecognizedLine {
   name: string | null
   quantity: string | null
@@ -26,6 +28,7 @@ export interface EditableLine {
   unitPrice: string
   amount: string
   assignments: Assignments
+  method?: WeightedSplitMethod
   review?: boolean
   mergedSeats?: Record<string, number>
 }
@@ -34,6 +37,7 @@ export interface ReceiptDraft {
   lines: EditableLine[]
   discount: number
   remainder: Assignments
+  remainderMethod?: WeightedSplitMethod
   remainderReview?: boolean
   remainderSeats?: Record<string, number>
 }
@@ -42,13 +46,15 @@ export interface ReceiptLine {
   quantity: string
   unitPrice: number | null
   amount: number
-  assignments: Assignments
+  assignments: Record<string, string | number | null>
+  method?: WeightedSplitMethod
   mergedSeats?: Record<string, number>
 }
 export interface Receipt {
   uploadId: string | null
   lines: ReceiptLine[]
   discount: number
-  remainder: Assignments
+  remainder: Record<string, string | number | null>
+  remainderMethod?: WeightedSplitMethod
   remainderSeats?: Record<string, number>
 }

@@ -1,15 +1,28 @@
 <script setup lang="ts">
 import type { BriefUser } from '~/types/finance'
 import type { Assignments } from '~/types/receipt'
+import { expenseSplitOptions, isWeightedSplit, type WeightedSplitMethod } from '~/utils/expense-split'
 
 type Person = BriefUser & { email?: string | null }
-defineProps<{ quantity: string, label: string, debtId?: string, review?: boolean }>()
+const props = defineProps<{ quantity: string, label: string, amount: number | null, currency: string, debtId?: string, review?: boolean }>()
 const assignments = defineModel<Assignments>({ required: true })
+const method = defineModel<WeightedSplitMethod | undefined>('method')
 const people = defineModel<Person[]>('people', { required: true })
 const emit = defineEmits<{ confirm: [] }>()
 const { t } = useTranslation()
 const id = useId()
-const byQuantity = computed(() => Object.values(assignments.value).some(v => v !== null))
+const byQuantity = ref(!method.value && Object.values(assignments.value).some(value => value !== null))
+watch([method, assignments], ([value, current]) => {
+  if (value) byQuantity.value = false
+  else if (Object.values(current).some(entry => entry !== null)) byQuantity.value = true
+})
+const options = computed(() => {
+  const choices = expenseSplitOptions.map(option => ({ value: String(option.value), label: t(option.label) }))
+  if (byQuantity.value || props.quantity !== '1') {
+    choices.splice(1, 0, { value: 'quantity', label: t('Assign by quantity') })
+  }
+  return choices
+})
 const knownPeople = computed(() => new Map(people.value.map(person => [person.id, person])))
 const selected = computed({
   get: () => Object.keys(assignments.value).flatMap(id => knownPeople.value.get(id) ?? []),
@@ -25,8 +38,12 @@ const selected = computed({
     emit('confirm')
   }
 })
-function toggle(enabled: boolean) {
-  assignments.value = Object.fromEntries(selected.value.map(person => [person.id, enabled ? '' : null]))
+function changeMethod(value: string) {
+  const next = isWeightedSplit(value) ? value : undefined
+  if (next === method.value && byQuantity.value === (value === 'quantity')) return
+  method.value = next
+  byQuantity.value = value === 'quantity'
+  assignments.value = Object.fromEntries(selected.value.map(person => [person.id, byQuantity.value ? '' : null]))
   emit('confirm')
 }
 </script>
@@ -42,16 +59,27 @@ function toggle(enabled: boolean) {
       :debt-id="debtId"
       selected-list
     />
-    <label
-      v-if="selected.length && (quantity !== '1' || byQuantity)"
-      class="checkbox-label"
-    >
-      <UiCheckbox
-        :model-value="byQuantity"
-        @update:model-value="toggle(Boolean($event))"
-      /> {{ t('Assign by quantity') }}
-    </label>
-    <template v-if="byQuantity">
+    <UiField v-if="selected.length">
+      <label :for="id + '-method'">{{ t('Split method') }}</label>
+      <UiSelect
+        :id="id + '-method'"
+        :label="t('Split method')"
+        :model-value="method ?? (byQuantity ? 'quantity' : 'equal')"
+        :options="options"
+        @update:model-value="changeMethod"
+      />
+    </UiField>
+    <ExpenseSplitFields
+      v-if="method"
+      v-model="assignments"
+      :method="method"
+      :total="amount"
+      :people="selected"
+      :currency="currency"
+      :autofill="!debtId"
+      hide-preview
+    />
+    <template v-else-if="byQuantity">
       <UiField
         v-for="person in selected"
         :key="person.id"

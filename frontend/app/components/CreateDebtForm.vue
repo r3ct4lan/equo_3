@@ -14,14 +14,24 @@ import {
 } from '~/utils/api-error'
 
 import { generateIdempotencyKey } from '~/utils/auth-flow'
+import { expenseSplitOptions, isWeightedSplit, resolveSplit, type ExpenseSplitMethod, type SplitInputs } from '~/utils/expense-split'
 import type { ReceiptDraft, ReceiptJob } from '~/types/receipt'
 import { editableLine, itemizedAmount, prepareReceipt, receiptAmount, receiptDebtMembers } from '~/utils/receipt'
 
 const [DefineAmount, AmountField] = createReusableTemplate()
 const [DefinePayer, PayerField] = createReusableTemplate()
-const splitMethod = ref<'equal' | 'items'>('equal')
+const splitMethod = ref<ExpenseSplitMethod | 'items'>('equal')
 const byItems = computed(() => splitMethod.value === 'items')
 const splitMethodId = useId()
+const splitInputs = ref<SplitInputs>({})
+const weightedMethod = computed(() => isWeightedSplit(splitMethod.value) ? splitMethod.value : null)
+const ordinarySplit = computed(() => {
+  const method = weightedMethod.value
+  if (!method) return null
+  const assigned = resolveSplit(method, parseMinorUnits(amount.value, currency.value), selectedPeople.value.map(person => person.id), splitInputs.value, currency.value, true).values
+  if (!assigned || !Object.entries(assigned).some(([id, share]) => id !== values.payerId && (share > 0 || id === state.value.user?.id))) return null
+  return { method, values: assigned }
+})
 const receipt = ref<ReceiptDraft | null>(null)
 const receiptPeople = ref<BriefUser[]>([])
 const receiptDistribution = useTemplateRef('receiptDistribution')
@@ -35,11 +45,14 @@ function resetSplitDraft() {
   values.amount = ''
 }
 function changeSplitMethod(value: string) {
-  if ((value !== 'equal' && value !== 'items') || value === splitMethod.value) return
-  if (splitMethod.value === 'equal') equalCurrency.value = currency.value
-  currency.value = equalCurrency.value || profileCurrency.value
+  if ((value !== 'equal' && value !== 'items' && !isWeightedSplit(value)) || value === splitMethod.value) return
+  if (value === 'items' || byItems.value) {
+    if (!byItems.value) equalCurrency.value = currency.value
+    currency.value = equalCurrency.value || profileCurrency.value
+    resetSplitDraft()
+  }
   splitMethod.value = value
-  resetSplitDraft()
+  splitInputs.value = {}
 }
 function replaceReceiptUpload() {
   if (manualItems.value && receipt.value) receipt.value.uploadId = null
@@ -91,7 +104,7 @@ const amount = computed({
   set: (value: string) => { if (!automaticAmount.value) values.amount = value }
 })
 const selectedPeople = ref<BriefUser[]>([])
-const allocation = computed(() => receipt.value ? prepareReceipt(receipt.value, amount.value, currency.value) : null)
+const allocation = computed(() => receipt.value ? prepareReceipt(receipt.value, amount.value, currency.value, true) : null)
 const payer = ref<BriefUser[]>([])
 const pending = ref(false)
 const error = ref<ApiClientError | null>(null)
@@ -120,7 +133,7 @@ const errorMessage = computed(() => {
 async function submit(): Promise<void> {
   const viewer = state.value.user?.id
   if (!viewer || state.value.status !== 'authenticated' || pending.value) return
-  if (byItems.value && !attempt && (receiptBusy.value || !allocation.value)) return
+  if (!attempt && ((byItems.value && (receiptBusy.value || !allocation.value)) || (weightedMethod.value && !ordinarySplit.value))) return
   if (!attempt) {
     const split = allocation.value
       ? receiptDebtMembers(allocation.value.shares, values.payerId, viewer)
@@ -135,7 +148,7 @@ async function submit(): Promise<void> {
     invalid.value = body === null
     if (!body) return
     attempt = {
-      body: { ...body, ...(allocation.value ? { receipt: allocation.value.receipt } : {}), currency: currency.value, ...(manualRate.value ? { manualRate: manualRate.value } : {}) }, key: generateIdempotencyKey()
+      body: { ...body, ...(allocation.value ? { receipt: allocation.value.receipt } : {}), ...(ordinarySplit.value ? { split: ordinarySplit.value } : {}), currency: currency.value, ...(manualRate.value ? { manualRate: manualRate.value } : {}) }, key: generateIdempotencyKey()
     }
   }
   const requestGeneration = generation
@@ -184,6 +197,7 @@ watch([() => state.value.status, () => state.value.user?.id], () => {
   pending.value = false
   error.value = null
   splitMethod.value = 'equal'
+  splitInputs.value = {}
   resetSplitDraft()
   equalCurrency.value = ''
   currency.value = profileCurrency.value
@@ -288,7 +302,7 @@ const { t } = useTranslation()
             :id="splitMethodId"
             :model-value="splitMethod"
             :label="t('Split method')"
-            :options="[{ value: 'equal', label: t('Equally') }, { value: 'items', label: t('Itemize') }]"
+            :options="[...expenseSplitOptions.map(option => ({ value: option.value, label: t(option.label) })), { value: 'items', label: t('Itemize') }]"
             :disabled="pending || uncertain"
             @update:model-value="changeSplitMethod"
           />
@@ -325,7 +339,16 @@ const { t } = useTranslation()
           </template>
         </ReceiptDistribution>
         <AmountField v-else-if="byItems" />
-        <UiText v-if="!byItems && share">
+        <ExpenseSplitFields
+          v-if="weightedMethod"
+          v-model="splitInputs"
+          :method="weightedMethod"
+          :total="parseMinorUnits(amount, currency)"
+          :people="selectedPeople"
+          :currency="currency"
+          autofill
+        />
+        <UiText v-else-if="!byItems && share">
           {{ t('Each share:') }} {{ formatMoney(share, currency, locale) }}. {{ t('Shares round up to the smallest currency unit.') }}
         </UiText>
         <UiField class="optional-field">
@@ -339,7 +362,7 @@ const { t } = useTranslation()
       </fieldset>
       <UiButton
         type="submit"
-        :disabled="pending || (byItems && (receiptBusy || !allocation) && !uncertain)"
+        :disabled="pending || (!uncertain && ((byItems && (receiptBusy || !allocation)) || (!!weightedMethod && !ordinarySplit)))"
         :pending="pending"
       >
         {{ pending ? t('Saving expense…') : uncertain ? t('Retry same expense') : t('Create expense') }}

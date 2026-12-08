@@ -540,7 +540,13 @@ nav {
 }
 
 .receipt-item .receipt-item__details,
-.receipt-item .receipt-item__participants {
+.receipt-item .receipt-recipient {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.receipt-item__participants {
   display: flex;
   height: auto;
   min-height: var(--control-height);

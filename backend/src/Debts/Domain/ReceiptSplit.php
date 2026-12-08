@@ -46,8 +46,8 @@ final readonly class ReceiptSplit
 
     /**
      * @param array<string,list<array{int,int,int|string}>> $portions
-     * @param array<mixed>                           $assignments
-     * @param list<string>                           $people
+     * @param array<mixed>                                  $assignments
+     * @param list<string>                                  $people
      */
     private function assign(array &$portions, int $amount, int $quantity, array $assignments, array $people, mixed $method): void
     {
