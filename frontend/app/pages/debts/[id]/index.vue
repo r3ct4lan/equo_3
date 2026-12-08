@@ -38,16 +38,9 @@ const receiptRemainder = computed(() => {
     class="expense-detail"
     aria-labelledby="debt-title"
   >
-    <div>
-      <UiButton
-        variant="link"
-        icon="back"
-        class="expense-detail__back"
-        to="/debts"
-      >
-        {{ t('Your expenses') }}
-      </UiButton>
-    </div>
+    <AppDetailBack to="/debts">
+      {{ t('Your expenses') }}
+    </AppDetailBack>
 
     <header class="expense-detail__header">
       <div>

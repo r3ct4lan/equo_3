@@ -75,7 +75,7 @@ onBeforeUnmount(() => {
       ref="trigger"
       variant="secondary"
       size="xs"
-      class="expense-detail__payment-trigger"
+      class="payment-trigger expense-detail__payment-trigger"
       aria-haspopup="dialog"
       @click="open"
     >

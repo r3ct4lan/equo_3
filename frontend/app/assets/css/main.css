@@ -989,6 +989,119 @@ nav {
   color: var(--color-error);
 }
 
+.connection-heading {
+  overflow-wrap: anywhere;
+}
+
+.connection-summary .connect-balance__amount {
+  font-size: var(--font-amount);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--line-heading-2);
+  overflow-wrap: anywhere;
+}
+
+.connection-summary .connect-balance__value--positive {
+  color: color-mix(in srgb, var(--color-success) 55%, var(--color-text));
+}
+
+.connection-summary .connect-balance__value--negative {
+  color: color-mix(in srgb, var(--color-error) 55%, var(--color-text));
+}
+
+.connection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.connection-actions > .button {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--compact-action-min-height);
+  white-space: normal;
+}
+
+.transfer-history__list {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.transfer-history__list .transfer-history__item {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 40%);
+  align-items: start;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  overflow-wrap: anywhere;
+}
+
+.transfer-history__details,
+.transfer-history__figures {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+}
+
+.transfer-history__figures {
+  justify-items: end;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.transfer-history__amount--outgoing {
+  color: color-mix(in srgb, var(--color-success) 70%, var(--card-foreground));
+}
+
+.transfer-history__amount--incoming {
+  color: color-mix(in srgb, var(--color-error) 70%, var(--card-foreground));
+}
+
+.transfer-history__figures time {
+  color: color-mix(in srgb, var(--color-text) 54%, var(--color-muted));
+}
+
+.transfer-history__item p {
+  margin-block: 0;
+}
+
+.transfer-history__item .ui-link {
+  color: color-mix(in srgb, var(--color-link) 55%, var(--color-text));
+}
+
+.transfer-history__item .ui-link:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: var(--space-1);
+}
+
+.transfer-history__operation {
+  font-weight: var(--font-weight-semibold);
+}
+
+.transfer-history__operation::after {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  border-radius: inherit;
+  content: '';
+}
+
+.transfer-history__item:has(.transfer-history__operation:hover) {
+  background-color: color-mix(in srgb, var(--color-surface-hover) 35%, var(--color-surface));
+}
+
+.transfer-history__related {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  align-content: center;
+  min-inline-size: var(--space-6);
+  min-block-size: var(--space-6);
+}
+
+.transfer-history__item [role="status"] {
+  grid-column: 1 / -1;
+}
 
 .ui-dialog {
   position: fixed;
@@ -1079,6 +1192,10 @@ strong, label, legend {
 
 .panel > :last-child {
   margin-bottom: 0;
+}
+
+.connection-summary > .ui-dialog {
+  margin-block: auto;
 }
 
 .ui-kit-layout {
@@ -1182,11 +1299,6 @@ strong, label, legend {
   overflow-wrap: anywhere;
 }
 
-.expense-detail__back {
-  padding-inline-start: 0;
-}
-
-.expense-detail__back,
 .expense-detail__link {
   color: color-mix(in srgb, var(--color-link) 52%, var(--color-text));
   text-decoration: underline;
@@ -1279,13 +1391,13 @@ strong, label, legend {
   gap: var(--space-1) var(--space-2);
 }
 
-.expense-detail__payment-trigger {
-  background-color: color-mix(in srgb, var(--color-success) 16%, var(--background));
-  color: color-mix(in srgb, var(--color-success) 35%, var(--color-text));
+.payment-trigger {
+  background-color: color-mix(in srgb, var(--color-success) 40%, var(--background));
+  color: color-mix(in srgb, var(--color-success) 15%, var(--color-text));
 }
 
-.expense-detail__payment-trigger:hover {
-  background-color: color-mix(in srgb, var(--color-success) 24%, var(--background));
+.payment-trigger:hover {
+  background-color: color-mix(in srgb, var(--color-success) 60%, var(--background));
 }
 
 @variant max-sm {

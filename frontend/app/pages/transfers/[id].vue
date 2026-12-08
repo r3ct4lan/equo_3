@@ -20,6 +20,9 @@ const { t } = useTranslation()
     class="stack"
     aria-labelledby="transfer-title"
   >
+    <AppDetailBack to="/connects">
+      {{ t('Your connections') }}
+    </AppDetailBack>
     <UiText
       id="transfer-title"
       variant="heading1"
@@ -105,13 +108,6 @@ const { t } = useTranslation()
       @click="load()"
     >
       {{ t('Try again') }}
-    </UiButton>
-    <UiButton
-      variant="secondary"
-      icon="back"
-      to="/connects"
-    >
-      {{ t('Your connections') }}
     </UiButton>
   </section>
 </template>

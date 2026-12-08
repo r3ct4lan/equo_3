@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { RiBankCardLine } from '@remixicon/vue'
 import type { DialogTarget, FocusTarget } from '~/types/ui'
 import type { ConnectView } from '~/types/connects'
 import { toApiClientError, type ApiClientError } from '~/utils/api-error'
@@ -70,11 +71,16 @@ const { t } = useTranslation()
     class="stack"
     aria-labelledby="connection-title"
   >
+    <AppDetailBack to="/connects">
+      {{ t('Your connections') }}
+    </AppDetailBack>
     <UiText
       id="connection-title"
-      variant="heading1"
+      as="h1"
+      variant="heading2"
+      class="connection-heading"
     >
-      {{ t('Connection') }}
+      {{ connect?.otherUser.name ?? t('Connection') }}
     </UiText>
     <UiText
       v-if="recorded"
@@ -89,55 +95,70 @@ const { t } = useTranslation()
     <UiCard
       v-if="connect && state.status === 'authenticated'"
       as="div"
-      class="stack"
+      class="stack connection-summary"
     >
-      <UiText variant="heading2">
-        {{ connect.otherUser.name }}
-      </UiText>
       <ConnectBalance
         :amount="connect.balanceAmount"
         :currency="connect.currency"
       />
-      <UiText v-if="!connect.otherUser.isActive">
-        {{ t('This account is inactive. New expenses and transfers are unavailable until it is reactivated.') }}
-      </UiText>
-      <UiButton
-        v-if="connect.canCreateDebt"
-        icon="add"
-        :to="{ path: '/debts/new', query: { connect: connect.id } }"
+      <UiNotice
+        v-if="!connect.otherUser.isActive"
+        tone="warning"
       >
-        {{ t('New expense') }}
-      </UiButton>
-      <template v-if="connect.canCreateTransfer">
+        {{ t('This account is inactive. New expenses and transfers are unavailable until it is reactivated.') }}
+      </UiNotice>
+      <div
+        v-if="connect.canCreateDebt || connect.canCreateTransfer"
+        class="connection-actions"
+      >
         <UiButton
+          v-if="connect.canCreateDebt"
+          icon="add"
+          :to="{ path: '/debts/new', query: { connect: connect.id } }"
+        >
+          {{ t('New expense') }}
+        </UiButton>
+        <UiButton
+          v-if="connect.canCreateTransfer"
           ref="paymentTrigger"
+          variant="secondary"
+          class="payment-trigger"
+          aria-haspopup="dialog"
           @click="openPayment"
         >
+          <RiBankCardLine
+            aria-hidden="true"
+            focusable="false"
+          />
           {{ t('Make a payment') }}
         </UiButton>
-        <UiDialog
-          ref="paymentDialog"
-          aria-labelledby="payment-title"
-          @cancel.prevent="closePayment()"
-        >
-          <template #actions>
-            <UiButton
-              variant="secondary"
-              icon="close"
-              class="ui-dialog__close"
-              :aria-label="t('Close')"
-              @click="closePayment()"
-            />
-          </template>
-          <CreateManualTransferForm
-            :connect="connect"
-            @created="refreshAfterPayment"
-            @reload="load"
+      </div>
+      <UiDialog
+        v-if="connect.canCreateTransfer"
+        ref="paymentDialog"
+        aria-labelledby="payment-title"
+        @cancel.prevent="closePayment()"
+      >
+        <template #actions>
+          <UiButton
+            variant="secondary"
+            icon="close"
+            class="ui-dialog__close"
+            :aria-label="t('Close')"
+            @click="closePayment()"
           />
-        </UiDialog>
-      </template>
-      <TransferHistory :connect-id="connect.id" />
+        </template>
+        <CreateManualTransferForm
+          :connect="connect"
+          @created="refreshAfterPayment"
+          @reload="load"
+        />
+      </UiDialog>
     </UiCard>
+    <TransferHistory
+      v-if="connect && state.status === 'authenticated'"
+      :connect-id="connect.id"
+    />
     <AppErrorState
       v-if="error"
       :title="error.code === 'RESOURCE_NOT_FOUND' ? 'Connection unavailable' : 'Connection could not be loaded'"
@@ -152,13 +173,6 @@ const { t } = useTranslation()
       @click="load()"
     >
       {{ t('Try again') }}
-    </UiButton>
-    <UiButton
-      variant="secondary"
-      icon="back"
-      to="/connects"
-    >
-      {{ t('Your connections') }}
     </UiButton>
   </section>
 </template>
