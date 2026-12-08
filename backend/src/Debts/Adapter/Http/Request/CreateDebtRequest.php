@@ -35,6 +35,7 @@ final readonly class CreateDebtRequest
         #[Assert\Regex('/^\d{1,12}(?:\.\d{1,18})?$/D')]
         public ?string $manualRate = null,
         public ?array $receipt = null,
+        public ?array $split = null,
     ) {
     }
 }
