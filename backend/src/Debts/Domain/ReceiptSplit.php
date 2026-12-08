@@ -19,7 +19,7 @@ final readonly class ReceiptSplit
      *
      * @return array<string,int>
      */
-    public function calculate(int $total, array $rows, int $discount, array $remainder, array $people): array
+    public function calculate(int $total, array $rows, int $discount, array $remainder, array $people, mixed $remainderMethod = null): array
     {
         if ($total < 1 || $total > Money::MAX_MINOR_UNITS || $discount < 0 || $discount > Money::MAX_MINOR_UNITS || count($rows) > 300) {
             throw new InvalidArgumentException('Invalid receipt total.');
@@ -32,12 +32,12 @@ final readonly class ReceiptSplit
                 throw new InvalidArgumentException('Invalid receipt line.');
             }
             $sum += $amount;
-            $this->assign($portions, $amount, self::quantity($row['quantity'] ?? null), $row['assignments'], $people);
+            $this->assign($portions, $amount, self::quantity($row['quantity'] ?? null), $row['assignments'], $people, $row['method'] ?? null);
         }
         $gross = $total + $discount;
         if ($sum < $total && 0 === $discount) {
-            $this->assign($portions, $total - $sum, 1000000, $remainder, $people);
-        } elseif ($sum !== $gross || [] !== $remainder) {
+            $this->assign($portions, $total - $sum, 1000000, $remainder, $people, $remainderMethod);
+        } elseif ($sum !== $gross || [] !== $remainder || null !== $remainderMethod) {
             throw new InvalidArgumentException('Reconcile printed total and discount.');
         }
 
@@ -45,14 +45,29 @@ final readonly class ReceiptSplit
     }
 
     /**
-     * @param array<string,list<array{int,int,int}>> $portions
+     * @param array<string,list<array{int,int,int|string}>> $portions
      * @param array<mixed>                           $assignments
      * @param list<string>                           $people
      */
-    private function assign(array &$portions, int $amount, int $quantity, array $assignments, array $people): void
+    private function assign(array &$portions, int $amount, int $quantity, array $assignments, array $people, mixed $method): void
     {
         if ([] === $assignments || count($assignments) > count($people)) {
             throw new InvalidArgumentException('Assign every purchase.');
+        }
+        if (null !== $method) {
+            if (!is_string($method)) {
+                throw new InvalidArgumentException('Invalid assignment method.');
+            }
+            foreach (ExpenseSplit::portions($amount, $method, $assignments) as $user => $portion) {
+                if (!in_array($user, $people, true)) {
+                    throw new InvalidArgumentException('Invalid assignment.');
+                }
+                if (0 === $amount || $assignments[$user] > 0) {
+                    $portions[$user][] = $portion;
+                }
+            }
+
+            return;
         }
         $equal = null === reset($assignments);
         $denominator = $equal ? count($assignments) : $quantity;

@@ -120,6 +120,30 @@ final class FinancialHttpTest extends WebTestCase
         }
     }
 
+    public function testWeightedReceiptRestoresAssignmentsAndOriginal(): void
+    {
+        [$author, $boris, $vera] = $this->users;
+        $photo = 'data:image/png;base64,'.base64_encode((string) file_get_contents(__DIR__.'/../../receipts/coffee-1.png'));
+        $this->request('POST', '/api/v1/debts/receipt-uploads', 0, ['photos' => [$photo]], Uuid::v4()->toRfc4122());
+        $receipt = ['uploadId' => $this->body()['id'], 'lines' => [
+            ['name' => 'Pizza', 'quantity' => '1', 'amount' => 1200, 'method' => 'parts', 'assignments' => [$author => 1, $boris => 3, $vera => 0]],
+            ['name' => 'Water', 'quantity' => '1', 'amount' => 400, 'assignments' => [$author => null, $boris => null]],
+        ], 'discount' => 0, 'remainder' => []];
+        $cmd = array_replace($this->command(), ['totalAmount' => 1600, 'currency' => 'EUR', 'receipt' => $receipt]);
+        $this->request('POST', '/api/v1/debts', 0, $cmd, Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        $path = '/api/v1/debts/'.$this->body()['id'];
+        $this->request('GET', $path, 0);
+        self::assertResponseIsSuccessful();
+        self::assertSame('parts', $this->body()['receipt']['lines'][0]['method']);
+        self::assertEquals([$author => 1, $boris => 3], $this->body()['receipt']['lines'][0]['assignments']);
+        self::assertEquals([$author => 500, $boris => 1100], array_column(array_map(static fn (array $p): array => ['id' => $p['user']['id'], 'amount' => $p['shareAmount']], $this->body()['participants']), 'amount', 'id'));
+        $this->request('GET', $path.'/photos/1', 1);
+        self::assertResponseIsSuccessful();
+        $this->request('GET', $path.'/photos/1', 2);
+        self::assertResponseStatusCodeSame(404);
+    }
+
     public function testReceiptUploadsRejectInvalidPhotosAndReplayOneDraft(): void
     {
         $path = '/api/v1/debts/receipt-uploads';

@@ -94,10 +94,11 @@ final readonly class CreateDebt
             $debt = new Debt($debtId, $command->title, $command->description, new Money($command->totalAmount, $currency, $command->manualRate, $rateCurrency), $command->payerId, $authorId, $now, $participants, split: $split);
             $this->repository->save($debt);
             if (null !== $command->receipt) {
+                $receipt = ReceiptAllocation::withoutZeroAssignments($command->receipt);
                 if (null === $command->receipt['uploadId']) {
-                    $this->receipts->saveManual($authorId, $debtId, $command->receipt);
+                    $this->receipts->saveManual($authorId, $debtId, $receipt);
                 } else {
-                    $this->receipts->attach($command->receipt['uploadId'], $authorId, $debtId, $command->receipt);
+                    $this->receipts->attach($command->receipt['uploadId'], $authorId, $debtId, $receipt);
                 }
             }
             $participantIds = array_map(static fn (DebtParticipant $p): string => $p->userId, $participants);
