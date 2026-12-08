@@ -21,7 +21,7 @@ use App\Transfers\Application\Api\AutomaticShares;
 
 final readonly class UpdateDebt
 {
-    public function __construct(private DebtRepositoryPort $repository, private DebtRuntimePort $runtime, private AccountAccess $accounts, private ConnectAccess $connects, private AutomaticShares $shares, private DebtViews $views, private ExchangeMarket $market, private ReceiptAllocation $allocation, private ReceiptStorage $receipts)
+    public function __construct(private DebtRepositoryPort $repository, private DebtRuntimePort $runtime, private AccountAccess $accounts, private ConnectAccess $connects, private AutomaticShares $shares, private DebtViews $views, private ExchangeMarket $market, private ReceiptAllocation $allocation, private ReceiptStorage $receipts, private ExpenseAllocation $expenses)
     {
     }
 
@@ -64,10 +64,26 @@ final readonly class UpdateDebt
             $includePayer = $change->includePayerInSplit;
             $amounts = null;
             $receiptChanged = false;
+            $split = $command->splitSpecified ? $command->split : $debt->split;
+            if (null !== $split) {
+                foreach ($participants as $id) {
+                    if (!($eligible[$id] ?? false)) {
+                        throw new ApplicationFailure(ApplicationFailureCode::InvalidParticipant);
+                    }
+                    if (!in_array($id, $current, true) && !($active[$id] ?? false)) {
+                        throw new ApplicationFailure(ApplicationFailureCode::InactiveUser);
+                    }
+                }
+                $selected = $includePayer ? [...$participants, $debt->payerId] : $participants;
+                $amounts = $this->expenses->shares($split, $money->minorUnits, $selected);
+                $participants = array_values(array_filter($participants, static fn (string $id): bool => $id === $actorId || $amounts[$id] > 0));
+                $split = ExpenseAllocation::retain($split, $includePayer ? [...$participants, $debt->payerId] : $participants);
+            }
             if (null !== $receipt) {
                 $amounts = $this->allocation->shares($receipt, $money->minorUnits, $includePayer ? [...$participants, $debt->payerId] : $participants, $saved);
                 $participants = array_values(array_filter($participants, static fn (string $id): bool => $id === $actorId || isset($amounts[$id])));
                 $includePayer = $includePayer && ($debt->payerId === $actorId || isset($amounts[$debt->payerId]));
+                $receipt = ReceiptAllocation::withoutZeroAssignments($receipt);
                 $receiptChanged = self::ordered($receipt) !== self::ordered($saved ?? []);
                 if ($receiptChanged && null !== $saved && $old->minorUnits === $money->minorUnits) {
                     $previousAmounts = $this->allocation->shares($saved, $old->minorUnits, $current, $saved);
@@ -79,7 +95,7 @@ final readonly class UpdateDebt
                     }
                 }
             }
-            $changes = new DebtUpdate($change->title, $change->description, $money, $participants, $includePayer, $amounts, $receiptChanged);
+            $changes = new DebtUpdate($change->title, $change->description, $money, $participants, $includePayer, $amounts, $receiptChanged, $split);
             try {
                 $next = $debt->revise($changes, $actorId, $command->expectedVersion, $active, $eligible, $this->runtime->newId(...), $this->runtime->now());
             } catch (DebtUpdateRejected $e) {

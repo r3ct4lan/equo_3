@@ -138,6 +138,10 @@ final class FinancialHttpTest extends WebTestCase
         self::assertSame('parts', $this->body()['receipt']['lines'][0]['method']);
         self::assertEquals([$author => 1, $boris => 3], $this->body()['receipt']['lines'][0]['assignments']);
         self::assertEquals([$author => 500, $boris => 1100], array_column(array_map(static fn (array $p): array => ['id' => $p['user']['id'], 'amount' => $p['shareAmount']], $this->body()['participants']), 'amount', 'id'));
+        $this->request('GET', $path, 1);
+        self::assertResponseIsSuccessful();
+        self::assertEquals([$author => null, $boris => null], $this->body()['receipt']['lines'][0]['assignments']);
+        self::assertArrayNotHasKey('method', $this->body()['receipt']['lines'][0]);
         $this->request('GET', $path.'/photos/1', 1);
         self::assertResponseIsSuccessful();
         $this->request('GET', $path.'/photos/1', 2);
@@ -274,6 +278,41 @@ final class FinancialHttpTest extends WebTestCase
         self::assertSame(2, $this->body()['version']);
         self::assertEquals([$peer => null], $this->body()['receipt']['lines'][0]['assignments']);
         self::assertSame([], $this->body()['receipt']['photos']);
+    }
+
+    public function testExactDinarSplitReconcilesAnExistingEuroPaymentAcrossEdits(): void
+    {
+        [$payer, $boris, $vera] = $this->users;
+        $key = static fn (): string => Uuid::v4()->toRfc4122();
+        $command = array_replace($this->command(), [
+            'currency' => 'RSD', 'manualRate' => '120', 'totalAmount' => 150000,
+            'split' => ['method' => 'exact', 'values' => [$payer => 0, $boris => 120000, $vera => 30000]],
+        ]);
+        $this->request('POST', '/api/v1/debts', 0, $command, $key());
+        self::assertResponseStatusCodeSame(201);
+        $debt = $this->body();
+        $member = array_values(array_filter($debt['participants'], static fn (array $p): bool => $p['user']['id'] === $boris))[0];
+        $share = $member['transferId'];
+        $this->request('POST', '/api/v1/connects/'.$member['connectId'].'/transfers', 1, ['senderId' => $boris, 'receiverId' => $payer, 'amount' => 500, 'currency' => 'EUR', 'manualRate' => '120', 'relatedTransferId' => $share], $key());
+        self::assertResponseStatusCodeSame(201);
+        $payment = $this->body()['id'];
+        $path = '/api/v1/debts/'.$debt['id'];
+        unset($command['payerId']);
+        foreach ([[90000, 30000, 0], [48000, 0, 100], [0, null, null]] as $index => [$amount, $remaining, $excess]) {
+            $command['split']['values'][$boris] = $amount;
+            $command['split']['values'][$payer] = 120000 - $amount;
+            $this->request('PUT', $path, 0, $command, etag: '"'.($index + 1).'"');
+            self::assertResponseIsSuccessful();
+            $this->request('GET', '/api/v1/transfers/'.$payment, 1);
+            self::assertResponseIsSuccessful();
+            self::assertSame($payment, $this->body()['id']);
+            self::assertSame($share, $this->body()['relatedTransferId']);
+            self::assertSame('120', $this->body()['settlementRate']);
+            self::assertSame($remaining, $this->body()['shareRemainingAmount']);
+            self::assertSame($excess, $this->body()['excessAmount']);
+        }
+        $this->request('GET', $path, 1);
+        self::assertResponseStatusCodeSame(404);
     }
 
     public function testChangingOnlyReceiptAssignmentsReconcilesOneHistoricalPayment(): void

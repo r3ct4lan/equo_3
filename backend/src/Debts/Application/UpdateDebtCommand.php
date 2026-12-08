@@ -13,11 +13,15 @@ final readonly class UpdateDebtCommand
 {
     public string $debtId;
     public DebtUpdate $changes;
+    public bool $splitSpecified;
+    /** @var array{method:string,values:array<string,int>}|null */
+    public ?array $split;
 
     /** @param list<string> $participantIds
+     * @param array<string,mixed>|null $split
      * @param array<string,mixed>|null $receipt
      */
-    public function __construct(string $debtId, string $title, ?string $description, int $amount, array $participantIds, bool $includePayerInSplit, public int $expectedVersion, public ?string $currency = null, public ?string $manualRate = null, public bool $rateSpecified = false, public ?array $receipt = null)
+    public function __construct(string $debtId, string $title, ?string $description, int $amount, array $participantIds, bool $includePayerInSplit, public int $expectedVersion, public ?string $currency = null, public ?string $manualRate = null, public bool $rateSpecified = false, public ?array $receipt = null, ?array $split = null)
     {
         if (!CreateDebtCommand::isUuid($debtId) || '' === trim($title) || $amount < 1 || $amount > Money::MAX_MINOR_UNITS || $expectedVersion < 1 || $expectedVersion > 2147483647) {
             throw new ApplicationFailure(ApplicationFailureCode::ValidationError);
@@ -27,6 +31,11 @@ final readonly class UpdateDebtCommand
                 throw new ApplicationFailure(ApplicationFailureCode::ValidationError);
             }
         }
+        if (null !== $receipt && null !== $split) {
+            throw new ApplicationFailure(ApplicationFailureCode::ValidationError);
+        }
+        $this->splitSpecified = null !== $split;
+        $this->split = null === $split ? null : ExpenseAllocation::normalize($split);
         $this->debtId = strtolower($debtId);
         $ids = array_map(strtolower(...), $participantIds);
         sort($ids, SORT_STRING);

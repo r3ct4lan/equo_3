@@ -72,7 +72,7 @@ final readonly class Debt
             }
         }
         sort($oldCurrent, SORT_STRING);
-        $splitChanged = $update->receiptChanged || $this->totalAmount->minorUnits !== $update->totalAmount->minorUnits || $oldCurrent !== $ids;
+        $splitChanged = $update->receiptChanged || $update->split !== $this->split || $this->totalAmount->minorUnits !== $update->totalAmount->minorUnits || $oldCurrent !== $ids;
         if (!$splitChanged) {
             if ($this->title === $update->title && $this->description === $update->description && $this->totalAmount == $update->totalAmount) {
                 return $this;
@@ -92,7 +92,7 @@ final readonly class Debt
             }
         }
 
-        return new self($this->id, $update->title, $update->description, $update->totalAmount, $this->payerId, $this->createdById, $this->createdAt, $participants, false, $this->version + 1, $this->split);
+        return new self($this->id, $update->title, $update->description, $update->totalAmount, $this->payerId, $this->createdById, $this->createdAt, $participants, false, $this->version + 1, $update->split);
     }
 
     /** @param array<string,bool> $activeUsers */
@@ -197,7 +197,14 @@ final readonly class Debt
             $participants[] = new DebtParticipant($participant->id, $this->id, $user, $participant->createdAt, null === $amount, $amount);
         }
 
-        return new self($this->id, $this->title, $this->description, $this->totalAmount, $payer, $author, $this->createdAt, $participants, $this->isDeleted, $this->version + 1, $this->split);
+        $split = $this->split;
+        if (null !== $split && array_key_exists($joined, $split['values'])) {
+            $split['values'][$primary] = ($split['values'][$primary] ?? 0) + $split['values'][$joined];
+            unset($split['values'][$joined]);
+            ksort($split['values'], SORT_STRING);
+        }
+
+        return new self($this->id, $this->title, $this->description, $this->totalAmount, $payer, $author, $this->createdAt, $participants, $this->isDeleted, $this->version + 1, $split);
     }
 
     public function accessibleTo(string $userId): bool

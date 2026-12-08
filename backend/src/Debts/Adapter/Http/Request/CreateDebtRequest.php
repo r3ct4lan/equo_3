@@ -10,6 +10,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 final readonly class CreateDebtRequest
 {
     /** @param list<string>|null $participantIds
+     * @param array<string,mixed>|null $split
      * @param array<string,mixed>|null $receipt
      */
     public function __construct(

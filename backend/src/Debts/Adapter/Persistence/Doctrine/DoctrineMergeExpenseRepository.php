@@ -47,19 +47,19 @@ final readonly class DoctrineMergeExpenseRepository implements MergeExpenseRepos
         if (is_string($value)) {
             $receipt = json_decode($value, true, flags: JSON_THROW_ON_ERROR);
             foreach ($receipt['lines'] as &$line) {
-                [$line['assignments'], $seats] = self::mergeAssignments($line['assignments'], $line['mergedSeats'] ?? [], $primary, $joined);
+                [$line['assignments'], $seats] = self::mergeAssignments($line['assignments'], $line['mergedSeats'] ?? [], $primary, $joined, isset($line['method']));
                 if ([] !== $seats) {
                     $line['mergedSeats'] = $seats;
                 }
             }
             unset($line);
-            [$receipt['remainder'], $seats] = self::mergeAssignments($receipt['remainder'], $receipt['remainderSeats'] ?? [], $primary, $joined);
+            [$receipt['remainder'], $seats] = self::mergeAssignments($receipt['remainder'], $receipt['remainderSeats'] ?? [], $primary, $joined, isset($receipt['remainderMethod']));
             if ([] !== $seats) {
                 $receipt['remainderSeats'] = $seats;
             }
             $this->connection->update('receipt_upload', ['allocation' => json_encode($receipt, JSON_THROW_ON_ERROR)], ['debt_id' => $merged->id]);
         }
-        $this->connection->update('debt', ['payer_id' => $merged->payerId, 'created_by_id' => $merged->createdById, 'version' => $merged->version], ['id' => $merged->id]);
+        $this->connection->update('debt', ['payer_id' => $merged->payerId, 'created_by_id' => $merged->createdById, 'version' => $merged->version, 'split' => null === $merged->split ? null : json_encode($merged->split, JSON_THROW_ON_ERROR)], ['id' => $merged->id]);
         $joinedParticipantId = array_column($previous->participants, 'id', 'userId')[$joined] ?? null;
         $shares = array_column($this->connection->fetchAllAssociative(
             "SELECT id, debt_participant_id, amount, is_deleted FROM transfer WHERE debt_id = ? AND type = 'DEBT_SHARE' AND NOT hidden_by_merge",
@@ -117,17 +117,23 @@ final readonly class DoctrineMergeExpenseRepository implements MergeExpenseRepos
     }
 
     /**
-     * @param array<string,?string> $assigned
-     * @param array<string,int>     $seats
+     * @param array<string,int|string|null> $assigned
+     * @param array<string,int>             $seats
      *
-     * @return array{array<string,?string>,array<string,int>}
+     * @return array{array<string,int|string|null>,array<string,int>}
      */
-    private static function mergeAssignments(array $assigned, array $seats, string $primary, string $joined): array
+    private static function mergeAssignments(array $assigned, array $seats, string $primary, string $joined, bool $integer): array
     {
         if (!array_key_exists($joined, $assigned)) {
             return [$assigned, $seats];
         }
         $quantity = $assigned[$joined];
+        if ($integer) {
+            $assigned[$primary] = (int) ($assigned[$primary] ?? 0) + (int) $quantity;
+            unset($assigned[$joined]);
+
+            return [$assigned, $seats];
+        }
         if (null === $quantity && (array_key_exists($primary, $assigned) || [] !== $seats)) {
             $seats[$primary] = ($seats[$primary] ?? (array_key_exists($primary, $assigned) ? 1 : 0)) + ($seats[$joined] ?? 1);
         }

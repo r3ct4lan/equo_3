@@ -65,7 +65,7 @@ final readonly class DebtController
         if (!CreateDebtCommand::isUuid($debtId)) {
             throw new ApplicationFailure(ApplicationFailureCode::DebtNotAvailable);
         }
-        $body = $this->updateDebt->handle(new UpdateDebtCommand($debtId, $payload->title ?? '', $payload->description, is_int($payload->totalAmount) ? $payload->totalAmount : 0, $payload->participantIds ?? [], is_bool($payload->includePayerInSplit) ? $payload->includePayerInSplit : false, $version, $payload->currency, $payload->manualRate, array_key_exists('manualRate', $request->toArray()), $payload->receipt), $this->userId());
+        $body = $this->updateDebt->handle(new UpdateDebtCommand($debtId, $payload->title ?? '', $payload->description, is_int($payload->totalAmount) ? $payload->totalAmount : 0, $payload->participantIds ?? [], is_bool($payload->includePayerInSplit) ? $payload->includePayerInSplit : false, $version, $payload->currency, $payload->manualRate, array_key_exists('manualRate', $request->toArray()), $payload->receipt, $payload->split), $this->userId());
 
         return new JsonResponse($body, 200, ['Cache-Control' => 'no-store', 'ETag' => '"'.$body['version'].'"']);
     }

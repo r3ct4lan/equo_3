@@ -54,7 +54,6 @@ final readonly class ExpenseSplit
         $denominator = (string) $sum;
         $portions = [];
         foreach ($values as $id => $value) {
-            assert(is_int($value));
             $portions[$id] = 'exact' === $method ? [$value, 1, 1] : [$amount, $value, $denominator];
         }
 

@@ -18,6 +18,7 @@ final readonly class CreateDebtCommand
     public ?array $split;
 
     /** @param list<string> $participantIds
+     * @param array<string,mixed>|null $split
      * @param array<string,mixed>|null $receipt
      */
     public function __construct(string $title, public ?string $description, public int $totalAmount, string $payerId, array $participantIds, public bool $includePayerInSplit, string $idempotencyKey, public ?string $currency = null, public ?string $manualRate = null, public ?array $receipt = null, ?array $split = null)
