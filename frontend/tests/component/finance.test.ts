@@ -87,7 +87,7 @@ async function fill(wrapper: Awaited<ReturnType<typeof mountSuspended>>): Promis
   await wrapper.get('[data-value="other"]').trigger('click')
 }
 
-async function selectSplitMethod(wrapper: Awaited<ReturnType<typeof mountSuspended>>, value: 'equal' | 'items' | 'exact' | 'percent'): Promise<void> {
+async function selectSplitMethod(wrapper: Awaited<ReturnType<typeof mountSuspended>>, value: 'equal' | 'items' | 'exact' | 'percent' | 'parts'): Promise<void> {
   await wrapper.get('input[aria-label="Split method"]').trigger('focus')
   await wrapper.get(`[data-value="${value}"]`).trigger('click')
 }
@@ -137,7 +137,7 @@ describe('financial journey components', () => {
     expect(input('vera').element.value).toBe('20')
     expect(wrapper.text()).toContain('€24.00')
     await input('self').setValue('70.5')
-    expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeDefined()
+    expect(input('self').element.value).toBe('50')
     await input('self').setValue('75')
     expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeDefined()
     await input('self').setValue('60')
@@ -145,6 +145,58 @@ describe('financial journey components', () => {
     await input('vera').setValue('20')
     await input('self').setValue('50')
     expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeUndefined()
+  })
+
+  it.each([
+    ['percent', '80', '50', '30', '20'],
+    ['exact', '30', '8', '9', '13.00']
+  ] as const)('fills the last blank %s again after the author clears two fields', async (method, total, first, second, rest) => {
+    const wrapper = await mountSuspended(CreateDebtForm)
+    signedIn()
+    await flushPromises()
+    await wrapper.get('#debt-amount').setValue(total)
+    wrapper.getComponent(DebtPeoplePicker).vm.$emit('update:modelValue', [self, other, { id: 'vera', name: 'Vera', isActive: true }])
+    await selectSplitMethod(wrapper, method)
+    const input = (id: string) => wrapper.get<HTMLInputElement>('[data-testid="split-value-' + id + '"]')
+    await input('self').setValue(first)
+    await input('other').setValue(second)
+    expect(input('vera').element.value).toBe(rest)
+    await input('vera').setValue('')
+    await input('other').setValue('')
+    expect(input('other').element.value).toBe('')
+    expect(input('vera').element.value).toBe('')
+    await input('other').setValue(second)
+    expect(input('vera').element.value).toBe(rest)
+    expect(input('vera').element.closest('[data-participant-id]')?.getAttribute('data-participant-id')).toBe('vera')
+    await input('other').setValue('abc')
+    expect(input('other').element.value).toBe(second)
+    if (method === 'exact') {
+      await input('other').setValue('9,50')
+      expect(input('vera').element.value).toBe('12.50')
+      await input('other').setValue('9,500')
+      expect(input('other').element.value).toBe('9,50')
+    }
+  })
+
+  it('defaults parts to one for existing and newly selected people', async () => {
+    const wrapper = await mountSuspended(CreateDebtForm)
+    signedIn()
+    await flushPromises()
+    await wrapper.get('#debt-amount').setValue('60')
+    const picker = wrapper.getComponent(DebtPeoplePicker)
+    picker.vm.$emit('update:modelValue', [self, other])
+    await selectSplitMethod(wrapper, 'parts')
+    const input = (id: string) => wrapper.get<HTMLInputElement>('[data-testid="split-value-' + id + '"]')
+    expect(input('self').element.value).toBe('1')
+    expect(input('other').element.value).toBe('1')
+    await input('other').setValue('2')
+    picker.vm.$emit('update:modelValue', [self, other, { id: 'vera', name: 'Vera', isActive: true }])
+    await flushPromises()
+    expect(input('other').element.value).toBe('2')
+    expect(input('vera').element.value).toBe('1')
+    await input('other').setValue('2.5')
+    expect(input('other').element.value).toBe('2')
+    expect(input('vera').element.closest('[data-participant-id]')?.getAttribute('data-participant-id')).toBe('vera')
   })
 
   it('keeps saved exact assignments when the expense total changes', async () => {

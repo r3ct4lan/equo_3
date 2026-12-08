@@ -3,7 +3,7 @@ import type { InputType } from '~/types/ui'
 import { Input as RegistryInput } from '~/components/ui/input'
 import { limitFractionDigits } from '~/utils/money'
 
-const props = withDefaults(defineProps<{ type?: InputType | 'file', money?: boolean, digits?: number, decimalPoint?: boolean }>(), { type: 'text', money: false, digits: 2 })
+const props = withDefaults(defineProps<{ type?: InputType | 'file', money?: boolean, digits?: number, decimalPoint?: boolean, numericFormat?: 'whole' | 'decimal' }>(), { type: 'text', money: false, digits: 2 })
 const model = defineModel<string>({ default: '' })
 const input = useTemplateRef<{ $el: HTMLInputElement }>('input')
 const file = useTemplateRef<HTMLInputElement>('file')
@@ -17,10 +17,22 @@ function normalizeSeparator(value: string): string {
   return props.decimalPoint ? value.replaceAll(',', '.') : value
 }
 
+function acceptsNumber(value: string): boolean {
+  return props.numericFormat === 'whole' ? /^\d*$/u.test(value) : limitFractionDigits(value, props.digits) === value
+}
+
 function limitMoneyInput(event: Event): void {
-  if (!props.money || (event instanceof InputEvent && event.isComposing)) return
+  if (event instanceof InputEvent && event.isComposing) return
   const element = event.target as HTMLInputElement
   const original = element.value
+  if (props.numericFormat) {
+    if (!acceptsNumber(original)) {
+      element.value = model.value
+      event.stopImmediatePropagation()
+    }
+    return
+  }
+  if (!props.money) return
   const normalized = normalizeSeparator(original)
   const corrected = limitFractionDigits(normalized, props.digits)
   if (corrected === original) return
@@ -31,12 +43,12 @@ function limitMoneyInput(event: Event): void {
 }
 
 function preserveMoneyOnInsert(event: InputEvent): void {
-  if (!props.money || event.isComposing || event.inputType !== 'insertText' || event.data?.length !== 1) return
+  if ((!props.money && !props.numericFormat) || event.isComposing || event.inputType !== 'insertText' || event.data?.length !== 1) return
   const element = event.target as HTMLInputElement
   const start = element.selectionStart ?? element.value.length
   const end = element.selectionEnd ?? start
   const candidate = normalizeSeparator(element.value.slice(0, start) + event.data + element.value.slice(end))
-  if (limitFractionDigits(candidate, props.digits) !== candidate) event.preventDefault()
+  if (props.numericFormat ? !acceptsNumber(candidate) : limitFractionDigits(candidate, props.digits) !== candidate) event.preventDefault()
 }
 </script>
 

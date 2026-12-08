@@ -1,28 +1,50 @@
 <script setup lang="ts">
 import type { BriefUser } from '~/types/finance'
 import { type SplitInputs, type WeightedSplitMethod, resolveSplit, splitPreview } from '~/utils/expense-split'
-import { formatMoney, MAX_AMOUNT_CENTS } from '~/utils/money'
+import { currencyDigits, formatMoney, MAX_AMOUNT_CENTS } from '~/utils/money'
+
+defineOptions({ inheritAttrs: false })
 
 const props = defineProps<{
-  method: WeightedSplitMethod
+  label: string
+  method?: WeightedSplitMethod | null
   total: number | null
-  people: BriefUser[]
+  fixedPeople?: BriefUser[]
+  disabled?: boolean
   currency: string
   autofill?: boolean
   savedShares?: Record<string, number>
   hidePreview?: boolean
 }>()
 const inputs = defineModel<SplitInputs>({ required: true })
+const people = defineModel<BriefUser[]>('people', { required: true })
 const id = useId()
+const cleared = ref<string | null>(null)
 const { t } = useTranslation()
 const { locale } = useLocale()
-const result = computed(() => resolveSplit(props.method, props.total, props.people.map(person => person.id), inputs.value, props.currency, !!props.autofill))
-const preview = computed(() => props.savedShares ?? (result.value.values && props.total !== null ? splitPreview(props.total, props.method, result.value.values) : null))
-const label = computed(() => props.method === 'percent' ? 'Percentage' : props.method === 'parts' ? 'Parts' : 'Share amount')
+const digits = computed(() => currencyDigits(props.currency))
+const ids = computed(() => [...(props.fixedPeople ?? []), ...people.value].map(person => person.id))
+const result = computed(() => props.method ? resolveSplit(props.method, props.total, ids.value, inputs.value, props.currency, !!props.autofill) : null)
+const preview = computed(() => props.savedShares ?? (result.value?.values && props.total !== null && props.method ? splitPreview(props.total, props.method, result.value.values) : null))
+const fieldLabel = computed(() => props.method === 'percent' ? 'Percentage' : props.method === 'parts' ? 'Parts' : 'Share amount')
+function fieldValue(personId: string): string {
+  if (cleared.value === personId) return ''
+  if (inputs.value[personId]) return inputs.value[personId]
+  const automatic = result.value?.automatic
+  return automatic?.id === personId ? automatic.value : props.method === 'parts' ? '1' : ''
+}
+function updateField(personId: string, value: string): void {
+  cleared.value = value ? null : personId
+  inputs.value = { ...inputs.value, [personId]: value }
+}
+watch(() => props.method, () => {
+  cleared.value = null
+})
 const feedback = computed(() => {
+  if (!result.value) return ''
   if (result.value.invalid) return t(props.method === 'exact' ? 'Enter a valid amount for each person.' : 'Enter whole, non-negative numbers.')
   const remaining = result.value.remaining
-  if (props.method === 'parts' && props.total !== null && !result.value.values && props.people.length && props.people.every(person => inputs.value[person.id] != null)) {
+  if (props.method === 'parts' && props.total !== null && !result.value.values && ids.value.length && ids.value.every(personId => inputs.value[personId])) {
     return t('Enter at least one positive part.')
   }
   if (props.method === 'parts' || remaining === null || remaining === 0n) return ''
@@ -39,27 +61,44 @@ const feedback = computed(() => {
 
 <template>
   <div class="stack">
-    <UiField
-      v-for="person in people"
-      :key="person.id"
+    <DebtPeoplePicker
+      v-bind="$attrs"
+      v-model="people"
+      :label="label"
+      :fixed-people="method ? fixedPeople : undefined"
+      :disabled="disabled"
+      selected-list
     >
-      <label :for="id + person.id">{{ t(label) }} · {{ person.name }}</label>
-      <UiInput
-        :id="id + person.id"
-        :model-value="inputs[person.id] ?? (result.automatic?.id === person.id ? result.automatic.value : '')"
-        :inputmode="method === 'exact' ? 'decimal' : 'numeric'"
-        :data-testid="'split-value-' + person.id"
-        :aria-describedby="feedback ? id + '-split-feedback' : undefined"
-        @update:model-value="inputs = { ...inputs, [person.id]: $event }"
-      />
-      <UiText
-        v-if="!hidePreview && preview && Object.hasOwn(preview, person.id)"
+      <template
+        v-if="method"
+        #selected="{ person }"
       >
-        {{ formatMoney(preview[person.id]!, currency, locale) }}
-      </UiText>
-    </UiField>
+        <div
+          class="expense-split-entry"
+          :class="{ 'expense-split-entry--exact': method === 'exact' }"
+        >
+          <UiInput
+            :model-value="fieldValue(person.id)"
+            :inputmode="method === 'exact' && digits > 0 ? 'decimal' : 'numeric'"
+            :numeric-format="method === 'exact' && digits > 0 ? 'decimal' : 'whole'"
+            :digits="digits"
+            :disabled="disabled"
+            :data-testid="'split-value-' + person.id"
+            :aria-label="t(fieldLabel) + ' · ' + person.name"
+            :aria-describedby="feedback ? id + '-split-feedback' : undefined"
+            @update:model-value="updateField(person.id, $event)"
+            @blur="cleared = null"
+          />
+          <UiText
+            v-if="method !== 'exact' && !hidePreview && cleared !== person.id && preview && Object.hasOwn(preview, person.id)"
+          >
+            {{ formatMoney(preview[person.id]!, currency, locale) }}
+          </UiText>
+        </div>
+      </template>
+    </DebtPeoplePicker>
     <UiText
-      v-if="people.length"
+      v-if="method && ids.length"
       :id="id + '-split-feedback'"
       :class="{ 'visually-hidden': !feedback }"
       aria-live="polite"

@@ -308,11 +308,15 @@ const { t } = useTranslation()
           />
         </UiField>
         <AmountField v-if="!byItems" />
-        <DebtPeoplePicker
+        <ExpenseSplitFields
           v-if="!byItems"
-          v-model="selectedPeople"
+          v-model="splitInputs"
+          v-model:people="selectedPeople"
           data-testid="expense-people"
-          selected-list
+          :method="weightedMethod"
+          :total="parseMinorUnits(amount, currency)"
+          :currency="currency"
+          autofill
           :label="t('Participants')"
           :disabled="pending || uncertain"
         />
@@ -339,16 +343,7 @@ const { t } = useTranslation()
           </template>
         </ReceiptDistribution>
         <AmountField v-else-if="byItems" />
-        <ExpenseSplitFields
-          v-if="weightedMethod"
-          v-model="splitInputs"
-          :method="weightedMethod"
-          :total="parseMinorUnits(amount, currency)"
-          :people="selectedPeople"
-          :currency="currency"
-          autofill
-        />
-        <UiText v-else-if="!byItems && share">
+        <UiText v-if="!byItems && !weightedMethod && share">
           {{ t('Each share:') }} {{ formatMoney(share, currency, locale) }}. {{ t('Shares round up to the smallest currency unit.') }}
         </UiText>
         <UiField class="optional-field">

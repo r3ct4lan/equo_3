@@ -24,7 +24,7 @@ function parseSplitInput(method: WeightedSplitMethod, input: string, currency: s
   if (method === 'exact') {
     const zeroes = currencyDigits(currency)
     if (/^0+(?:[.,]0+)?$/u.test(input.trim()) && (input.trim().split(/[.,]/u)[1]?.length ?? 0) <= zeroes) return 0
-    return currency ? parseMinorUnits(input, currency) : null
+    return currency ? parseMinorUnits(input.replace(/^[.,]/u, '0$&'), currency) : null
   }
   const value = /^\d+$/u.test(input.trim()) ? Number(input) : NaN
   return Number.isSafeInteger(value) ? value : null
@@ -34,13 +34,13 @@ export function resolveSplit(
   method: WeightedSplitMethod, total: number | null, ids: string[], inputs: SplitInputs, currency: string, autofill: boolean
 ) {
   const values: Record<string, number> = {}
-  const missing = ids.filter(id => inputs[id] == null)
+  const missing = ids.filter(id => !inputs[id])
   const target = method === 'percent' ? 100 : total
   let sum = 0n
   let invalid = false
   for (const id of ids) {
-    const input = inputs[id]
-    if (input == null) continue
+    const input = inputs[id] || (method === 'parts' ? '1' : null)
+    if (input === null) continue
     const number = parseSplitInput(method, input, currency)
     if (number === null) {
       invalid = true
@@ -51,8 +51,9 @@ export function resolveSplit(
   }
   let remaining = method === 'parts' || target === null || invalid ? null : BigInt(target) - sum
   let automatic: { id: string, value: string } | null = null
-  if (autofill && missing.length === 1 && remaining !== null && remaining >= 0n) {
-    const id = missing[0]!
+  const lastBlank = missing.length === 1 ? missing[0] : undefined
+  if (lastBlank !== undefined && (autofill || inputs[lastBlank] === '') && remaining !== null && remaining >= 0n) {
+    const id = lastBlank
     const amount = Number(remaining)
     automatic = { id, value: splitInput(method, amount, currency) }
     values[id] = amount

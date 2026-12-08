@@ -450,8 +450,31 @@ nav {
   border-top: var(--border-width) solid var(--color-border);
 }
 
-.people-picker__person > button {
+.people-picker__row-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   flex-shrink: 0;
+}
+
+.people-picker__row-actions:has(.expense-split-entry):not(:has(button)) {
+  padding-inline-end: calc(var(--control-height) + var(--space-2));
+}
+
+.expense-split-entry {
+  display: grid;
+  gap: var(--space-1);
+  inline-size: 4.5rem;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.expense-split-entry--exact {
+  inline-size: 6.5rem;
+}
+
+.expense-split-entry > input {
+  text-align: end;
 }
 
 .receipt-gallery {

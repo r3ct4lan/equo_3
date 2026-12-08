@@ -34,7 +34,7 @@ const selected = computed({
       people.value = [...known.values()]
     }
     if (selection.length === Object.keys(assignments.value).length && selection.every(person => Object.hasOwn(assignments.value, person.id))) return
-    assignments.value = Object.fromEntries(selection.map(person => [person.id, byQuantity.value ? (assignments.value[person.id] ?? '') : null]))
+    assignments.value = Object.fromEntries(selection.map(person => [person.id, assignments.value[person.id] ?? (byQuantity.value ? '' : null)]))
     emit('confirm')
   }
 })
@@ -53,11 +53,17 @@ function changeMethod(value: string) {
     class="stack"
     data-testid="receipt-assignment"
   >
-    <DebtPeoplePicker
-      v-model="selected"
+    <ExpenseSplitFields
+      v-model="assignments"
+      v-model:people="selected"
+      :method="method"
+      :total="amount"
+      :currency="currency"
       :label="label"
       :debt-id="debtId"
-      selected-list
+      :autofill="!debtId"
+      hide-preview
+      @update:model-value="emit('confirm')"
     />
     <UiField v-if="selected.length">
       <label :for="id + '-method'">{{ t('Split method') }}</label>
@@ -69,17 +75,7 @@ function changeMethod(value: string) {
         @update:model-value="changeMethod"
       />
     </UiField>
-    <ExpenseSplitFields
-      v-if="method"
-      v-model="assignments"
-      :method="method"
-      :total="amount"
-      :people="selected"
-      :currency="currency"
-      :autofill="!debtId"
-      hide-preview
-    />
-    <template v-else-if="byQuantity">
+    <template v-if="byQuantity">
       <UiField
         v-for="person in selected"
         :key="person.id"

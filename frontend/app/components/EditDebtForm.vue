@@ -28,7 +28,8 @@ const splitMethod = ref<ExpenseSplitMethod>('equal')
 const splitInputs = ref<SplitInputs>({})
 const splitMethodId = useId()
 const weightedMethod = computed(() => isWeightedSplit(splitMethod.value) ? splitMethod.value : null)
-const splitPeople = computed(() => values.includePayerInSplit ? [props.debt.payer, ...people.value] : people.value)
+const fixedPeople = computed(() => values.includePayerInSplit ? [props.debt.payer] : [])
+const splitPeople = computed(() => [...fixedPeople.value, ...people.value])
 function changeSplitMethod(method: string) {
   if ((method !== 'equal' && !isWeightedSplit(method)) || method === splitMethod.value) return
   splitMethod.value = method
@@ -242,11 +243,16 @@ const { t } = useTranslation()
           rows="3"
         />
       </UiField>
-      <DebtPeoplePicker
+      <ExpenseSplitFields
         v-if="!receipt"
-        v-model="people"
+        v-model="splitInputs"
+        v-model:people="people"
+        :method="weightedMethod"
+        :total="parseMinorUnits(amount, currency)"
+        :fixed-people="fixedPeople"
+        :currency="currency"
+        :saved-shares="originalOrdinaryShares"
         :label="t('Share with')"
-        selected-list
         :disabled="pending || blocked"
         :debt-id="debt.id"
         :exclude-ids="[debt.payer.id]"
@@ -275,20 +281,11 @@ const { t } = useTranslation()
           <AmountField />
         </template>
       </ReceiptDistribution>
-      <ExpenseSplitFields
-        v-if="weightedMethod"
-        v-model="splitInputs"
-        :method="weightedMethod"
-        :total="parseMinorUnits(amount, currency)"
-        :people="splitPeople"
-        :currency="currency"
-        :saved-shares="originalOrdinaryShares"
-      />
-      <UiText v-else-if="!receipt && share">
+      <UiText v-if="!receipt && !weightedMethod && share">
         {{ t('Each share:') }} {{ formatMoney(share, currency, locale) }}.
         {{ splitChanged ? t('Every current share will be recalculated.') : '' }}
       </UiText>
-      <UiText v-else-if="!receipt && !splitChanged">
+      <UiText v-else-if="!receipt && !weightedMethod && !splitChanged">
         {{ t('Current shares will stay the same.') }}
       </UiText>
     </fieldset>
