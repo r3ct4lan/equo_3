@@ -114,6 +114,9 @@ final class DebtUpdateHttpTest extends WebTestCase
         self::assertResponseStatusCodeSame(201);
         $path = '/api/v1/debts/'.$this->body()['id'];
         unset($command['payerId']);
+        $invalid = array_replace($command, ['participantIds' => [$boris, $vera, $vera], 'split' => ['method' => 'parts', 'values' => [$author => 1, $boris => 2, $vera => 0]]]);
+        $this->request('PUT', $path, 0, $invalid, etag: '"1"');
+        $this->failure(422, 'INVALID_PARTICIPANT');
         $command['participantIds'] = [$boris];
         unset($command['split']['values'][$vera]);
         $this->request('PUT', $path, 0, $command, etag: '"1"');

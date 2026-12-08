@@ -61,6 +61,9 @@ final readonly class UpdateDebt
                 throw new ApplicationFailure(ApplicationFailureCode::ValidationError);
             }
             $participants = $change->participantIds;
+            if (count(array_unique($participants)) !== count($participants) || in_array($debt->payerId, $participants, true)) {
+                throw new ApplicationFailure(ApplicationFailureCode::InvalidParticipant);
+            }
             $includePayer = $change->includePayerInSplit;
             $amounts = null;
             $receiptChanged = false;
