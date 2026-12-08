@@ -3385,7 +3385,7 @@ test('manual receipt survives a lost save and removes a participant after deleti
   const participants = await openItemParticipants(page)
   const row = participants.getByTestId('receipt-assignment')
   await setPerson(row.locator('.people-picker'), friendId, false)
-  await row.getByLabel('Assign by quantity').check()
+  await selectOption(row.getByRole('combobox', { name: 'Split method', exact: true }), 'quantity')
   await row.locator(`[data-assignment-user-id="${thirdId}"] input`).fill('2')
   await row.locator(`[data-assignment-user-id="${authorId}"] input`).fill('1')
   await participants.getByRole('button', { name: 'Done', exact: true }).click()
@@ -3436,7 +3436,7 @@ test('reallocating a dinar receipt preserves the euro repayment and updates its 
   const participants = await openItemParticipants(page)
   const row = participants.getByTestId('receipt-assignment')
   await setPerson(row.locator('.people-picker'), authorId, true)
-  await row.getByLabel('Assign by quantity').check()
+  await selectOption(row.getByRole('combobox', { name: 'Split method', exact: true }), 'quantity')
   await row.locator(`[data-assignment-user-id="${friendId}"] input`).fill('3')
   await row.locator(`[data-assignment-user-id="${authorId}"] input`).fill('1')
   await participants.getByRole('button', { name: 'Done', exact: true }).click()
@@ -3460,7 +3460,7 @@ test('percentage expense restores saved inputs and revokes access after removal'
   await page.getByLabel('Title', { exact: true }).fill('Percentage expense')
   await page.getByLabel('Amount', { exact: true }).fill('80')
   const people = page.locator('.people-picker').first()
-  for (const id of [authorId, ...ids]) await setPerson(people, id, true)
+  for (const id of ids) await setPerson(people, id, true)
   await selectOption(page.getByRole('combobox', { name: 'Split method', exact: true }), 'percent')
   const input = (id: string) => page.getByTestId('split-value-' + id)
   await input(authorId).fill('50')
@@ -3488,7 +3488,8 @@ test('percentage expense restores saved inputs and revokes access after removal'
     await expect(viewer.getByText('€24.00', { exact: true }).first()).toBeVisible()
     await removed.reload()
     await expect(removed.getByRole('alert')).toContainText('Expense unavailable')
-  } finally {
+  }
+  finally {
     await viewer.close()
     await removed.close()
   }
