@@ -37,6 +37,14 @@ async function fill(wrapper: Awaited<ReturnType<typeof mountForm>>): Promise<voi
   await selectValue(wrapper, 'payment-direction', 'other')
   await wrapper.get('#payment-amount').setValue('7.00')
 }
+function expectIncomingPayment(wrapper: Awaited<ReturnType<typeof mountSuspended>>): void {
+  const item = wrapper.get('.transfer-history__item')
+  const link = item.get('a[href="/transfers/manual"]')
+  expect(link.text()).toBe('Payment')
+  expect(link.attributes('aria-label')).toBe('Payment · €7.00')
+  expect(item.get('.transfer-history__details').text()).toContain('Boris → Alex')
+  expect(item.get('.transfer-history__amount--incoming').text()).toBe('€7.00')
+}
 describe('manual payment components', () => {
   beforeEach(() => {
     config.global.stubs.RelatedShareSelector = true
@@ -161,7 +169,7 @@ describe('manual payment components', () => {
     expect(wrapper.get('.connect-balance__amount').text()).toBe('-€1.99')
     expect(wrapper.text()).toContain('You owe them')
     expect((wrapper.get('dialog').element as HTMLDialogElement).open).toBe(false)
-    expect(wrapper.text()).toContain('Payment · €7.00')
+    expectIncomingPayment(wrapper)
     expect(auth.protectedRequest.mock.calls.filter(call => call[0] === '/v1/connects/connect').length).toBeGreaterThanOrEqual(2)
     expect(auth.protectedRequest.mock.calls.filter(call => call[0] === '/v1/connects/connect/transfers' && call[1]?.method !== 'POST').length).toBeGreaterThanOrEqual(2)
     expect(wrapper.text()).not.toContain('private@example.test')
@@ -234,7 +242,7 @@ describe('manual payment components', () => {
     await flushPromises()
     expect(wrapper.find('form').exists()).toBe(false)
     expect(wrapper.text()).toContain('This account is inactive')
-    expect(wrapper.text()).toContain('Payment · €7.00')
+    expectIncomingPayment(wrapper)
     wrapper.unmount()
   })
 })
