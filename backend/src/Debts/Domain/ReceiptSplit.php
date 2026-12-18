@@ -58,7 +58,7 @@ final readonly class ReceiptSplit
             if (!is_string($method)) {
                 throw new InvalidArgumentException('Invalid assignment method.');
             }
-            foreach (ExpenseSplit::portions($amount, $method, $assignments) as $user => $portion) {
+            foreach (ExpenseSplit::portions($amount, $method, $assignments, $this->math) as $user => $portion) {
                 if (!in_array($user, $people, true)) {
                     throw new InvalidArgumentException('Invalid assignment.');
                 }
