@@ -70,7 +70,7 @@ final readonly class ReceiptAllocation
     public static function withoutZeroAssignments(array $receipt): array
     {
         foreach ($receipt['lines'] as &$line) {
-            if (isset($line['method']) && $line['amount'] > 0) {
+            if (isset($line['method']) && ('exact' !== $line['method'] || $line['amount'] > 0)) {
                 $line['assignments'] = array_filter($line['assignments']);
             }
         }

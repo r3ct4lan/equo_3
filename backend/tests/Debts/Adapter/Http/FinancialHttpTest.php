@@ -148,6 +148,34 @@ final class FinancialHttpTest extends WebTestCase
         self::assertResponseStatusCodeSame(404);
     }
 
+    public function testFreeItemsExcludeZeroWeightsButKeepGiftRecipients(): void
+    {
+        [$author, $boris, $vera] = $this->users;
+        $photo = 'data:image/png;base64,'.base64_encode((string) file_get_contents(__DIR__.'/../../receipts/coffee-1.png'));
+        $this->request('POST', '/api/v1/debts/receipt-uploads', 0, ['photos' => [$photo]], Uuid::v4()->toRfc4122());
+        $receipt = ['uploadId' => $this->body()['id'], 'lines' => [
+            ['name' => 'Pizza', 'quantity' => '1', 'amount' => 1200, 'assignments' => [$author => null, $boris => null]],
+            ['name' => 'Gift', 'quantity' => '1', 'amount' => 0, 'method' => 'percent', 'assignments' => [$author => 100, $vera => 0]],
+            ['name' => 'Water', 'quantity' => '1', 'amount' => 0, 'method' => 'parts', 'assignments' => [$boris => 1, $vera => 0]],
+            ['name' => 'Sample', 'quantity' => '1', 'amount' => 0, 'method' => 'exact', 'assignments' => [$boris => 0]],
+        ], 'discount' => 0, 'remainder' => []];
+        $cmd = array_replace($this->command(), ['totalAmount' => 1200, 'currency' => 'EUR', 'receipt' => $receipt]);
+        $this->request('POST', '/api/v1/debts', 0, $cmd, Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        $path = '/api/v1/debts/'.$this->body()['id'];
+        $this->request('GET', $path.'/photos/1', 2);
+        self::assertResponseStatusCodeSame(404);
+        $this->request('GET', $path, 2);
+        self::assertResponseStatusCodeSame(404);
+        $this->request('GET', $path, 0);
+        self::assertResponseIsSuccessful();
+        self::assertCount(2, $this->body()['participants']);
+        $lines = $this->body()['receipt']['lines'];
+        self::assertSame([$author => 100], $lines[1]['assignments']);
+        self::assertSame([$boris => 1], $lines[2]['assignments']);
+        self::assertSame([$boris => 0], $lines[3]['assignments']);
+    }
+
     public function testReceiptUploadsRejectInvalidPhotosAndReplayOneDraft(): void
     {
         $path = '/api/v1/debts/receipt-uploads';

@@ -62,7 +62,7 @@ final readonly class ReceiptSplit
                 if (!in_array($user, $people, true)) {
                     throw new InvalidArgumentException('Invalid assignment.');
                 }
-                if (0 === $amount || $assignments[$user] > 0) {
+                if ($assignments[$user] > 0 || ('exact' === $method && 0 === $amount)) {
                     $portions[$user][] = $portion;
                 }
             }

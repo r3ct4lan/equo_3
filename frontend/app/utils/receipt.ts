@@ -143,7 +143,7 @@ export function prepareReceipt(draft: ReceiptDraft, totalText: string, currency:
       if (!units(quantity)) return null
       const resolved = resolveSplit(method, amount, Object.keys(assignments), assignments, currency, autofill).values
       if (!resolved) return null
-      const values = Object.fromEntries(Object.entries(resolved).filter(([, value]) => amount === 0 || value > 0))
+      const values = Object.fromEntries(Object.entries(resolved).filter(([, value]) => value > 0 || (method === 'exact' && amount === 0)))
       for (const [id, numerator, denominator] of splitFractions(amount, method, values)) add(id, numerator, denominator)
       return values
     }
