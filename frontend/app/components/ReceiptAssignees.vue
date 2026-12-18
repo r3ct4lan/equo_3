@@ -43,7 +43,8 @@ function changeMethod(value: string) {
   if (next === method.value && byQuantity.value === (value === 'quantity')) return
   method.value = next
   byQuantity.value = value === 'quantity'
-  assignments.value = Object.fromEntries(selected.value.map(person => [person.id, byQuantity.value ? '' : null]))
+  const initial = value === 'equal' ? null : ''
+  assignments.value = Object.fromEntries(selected.value.map(person => [person.id, initial]))
   emit('confirm')
 }
 </script>

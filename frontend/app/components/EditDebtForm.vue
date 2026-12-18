@@ -33,7 +33,9 @@ const splitPeople = computed(() => [...fixedPeople.value, ...people.value])
 function changeSplitMethod(method: string) {
   if ((method !== 'equal' && !isWeightedSplit(method)) || method === splitMethod.value) return
   splitMethod.value = method
-  splitInputs.value = {}
+  splitInputs.value = method === 'percent' || method === 'exact'
+    ? Object.fromEntries(splitPeople.value.map(person => [person.id, '']))
+    : {}
 }
 const automaticAmount = computed(() => receipt.value?.uploadId === null
   && !props.debt.receipt?.discount && !Object.keys(props.debt.receipt?.remainder ?? {}).length)
@@ -69,7 +71,8 @@ watch(people, (selected) => {
 const splitChanged = computed(() => {
   const original = props.debt.participants.filter(participant => !participant.isPayer).map(participant => participant.user.id)
   const { participantIds, includePayerInSplit } = split.value
-  return parseMinorUnits(amount.value, currency.value) !== props.debt.totalAmount
+  return splitMethod.value !== (props.debt.split?.method ?? 'equal')
+    || parseMinorUnits(amount.value, currency.value) !== props.debt.totalAmount
     || includePayerInSplit !== props.debt.includePayerInSplit
     || participantIds.length !== original.length
     || participantIds.some(id => !original.includes(id))
