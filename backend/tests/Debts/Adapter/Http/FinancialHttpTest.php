@@ -62,6 +62,120 @@ final class FinancialHttpTest extends WebTestCase
         } parent::tearDown();
     }
 
+    public function testExtendedSplitsPersistOriginalInputsAndReplayWithoutDuplicateTransfers(): void
+    {
+        [$author, $boris, $vera] = $this->users;
+        foreach ([
+            ['percent', 8000, [$author => 50, $boris => 30, $vera => 20], [$author => 4000, $boris => 2400, $vera => 1600]],
+            ['parts', 10000, [$author => 2, $boris => 3, $vera => 0], [$author => 4000, $boris => 6000]],
+            ['exact', 3000, [$author => 1200, $boris => 1800, $vera => 0], [$author => 1200, $boris => 1800]],
+        ] as [$method, $total, $values, $amounts]) {
+            $command = array_replace($this->command(), ['totalAmount' => $total, 'split' => ['method' => $method, 'values' => $values]]);
+            $key = Uuid::v4()->toRfc4122();
+            $this->request('POST', '/api/v1/debts', 0, $command, $key);
+            self::assertResponseStatusCodeSame(201);
+            $debt = $this->body();
+            $this->request('POST', '/api/v1/debts', 0, $command, $key);
+            self::assertResponseStatusCodeSame(201);
+            self::assertEquals($debt, $this->body());
+            $path = '/api/v1/debts/'.$debt['id'];
+            $this->request('GET', $path);
+            self::assertResponseIsSuccessful();
+            self::assertSame($method, $this->body()['split']['method']);
+            self::assertEquals(array_intersect_key($values, $amounts), $this->body()['split']['values']);
+            $this->request('GET', $path, 1);
+            self::assertResponseIsSuccessful();
+            self::assertArrayNotHasKey('split', $this->body());
+            $saved = [];
+            foreach ($this->body()['participants'] as $person) {
+                $saved[$person['user']['id']] = $person['shareAmount'];
+            }
+            self::assertEquals($amounts, $saved);
+            self::assertSame(count($amounts) - 1, (int) $this->db->fetchOne('SELECT count(*) FROM transfer WHERE debt_id=?', [$debt['id']]));
+            if (!isset($amounts[$vera])) {
+                $this->request('GET', $path, 2);
+                self::assertResponseStatusCodeSame(404);
+            }
+        }
+    }
+
+    public function testExactSplitKeepsZeroShareAuthorAndPayerAndValidatesUnassignedPeople(): void
+    {
+        [$author, $payer, $person, $stranger] = $this->users;
+        $command = array_replace($this->command(), ['payerId' => $payer, 'participantIds' => [$author, $person], 'totalAmount' => 3000, 'split' => ['method' => 'exact', 'values' => [$author => 0, $payer => 0, $person => 3000]]]);
+        $this->request('POST', '/api/v1/debts', 0, $command, Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        $debt = $this->body();
+        $this->request('GET', '/api/v1/debts/'.$debt['id'], 1);
+        self::assertResponseIsSuccessful();
+        self::assertCount(3, $this->body()['participants']);
+        $count = (int) $this->db->fetchOne('SELECT count(*) FROM debt');
+        foreach ([
+            array_replace($command, ['split' => ['method' => 'exact', 'values' => [$author => 0, $payer => 0, $person => 2999]]]),
+            array_replace($command, ['participantIds' => [$author, $person, $stranger], 'split' => ['method' => 'exact', 'values' => [$author => 0, $payer => 0, $person => 3000, $stranger => 0]]]),
+        ] as $invalid) {
+            $this->request('POST', '/api/v1/debts', 0, $invalid, Uuid::v4()->toRfc4122());
+            self::assertResponseStatusCodeSame(422);
+            self::assertSame($count, (int) $this->db->fetchOne('SELECT count(*) FROM debt'));
+        }
+    }
+
+    public function testWeightedReceiptRestoresAssignmentsAndOriginal(): void
+    {
+        [$author, $boris, $vera] = $this->users;
+        $photo = 'data:image/png;base64,'.base64_encode((string) file_get_contents(__DIR__.'/../../receipts/coffee-1.png'));
+        $this->request('POST', '/api/v1/debts/receipt-uploads', 0, ['photos' => [$photo]], Uuid::v4()->toRfc4122());
+        $receipt = ['uploadId' => $this->body()['id'], 'lines' => [
+            ['name' => 'Pizza', 'quantity' => '1', 'amount' => 1200, 'method' => 'parts', 'assignments' => [$author => 1, $boris => 3, $vera => 0]],
+            ['name' => 'Water', 'quantity' => '1', 'amount' => 400, 'assignments' => [$author => null, $boris => null]],
+        ], 'discount' => 0, 'remainder' => []];
+        $cmd = array_replace($this->command(), ['totalAmount' => 1600, 'currency' => 'EUR', 'receipt' => $receipt]);
+        $this->request('POST', '/api/v1/debts', 0, $cmd, Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        $path = '/api/v1/debts/'.$this->body()['id'];
+        $this->request('GET', $path, 0);
+        self::assertResponseIsSuccessful();
+        self::assertSame('parts', $this->body()['receipt']['lines'][0]['method']);
+        self::assertEquals([$author => 1, $boris => 3], $this->body()['receipt']['lines'][0]['assignments']);
+        self::assertEquals([$author => 500, $boris => 1100], array_column(array_map(static fn (array $p): array => ['id' => $p['user']['id'], 'amount' => $p['shareAmount']], $this->body()['participants']), 'amount', 'id'));
+        $this->request('GET', $path, 1);
+        self::assertResponseIsSuccessful();
+        self::assertEquals([$author => null, $boris => null], $this->body()['receipt']['lines'][0]['assignments']);
+        self::assertArrayNotHasKey('method', $this->body()['receipt']['lines'][0]);
+        $this->request('GET', $path.'/photos/1', 1);
+        self::assertResponseIsSuccessful();
+        $this->request('GET', $path.'/photos/1', 2);
+        self::assertResponseStatusCodeSame(404);
+    }
+
+    public function testFreeItemsExcludeZeroWeightsButKeepGiftRecipients(): void
+    {
+        [$author, $boris, $vera] = $this->users;
+        $photo = 'data:image/png;base64,'.base64_encode((string) file_get_contents(__DIR__.'/../../receipts/coffee-1.png'));
+        $this->request('POST', '/api/v1/debts/receipt-uploads', 0, ['photos' => [$photo]], Uuid::v4()->toRfc4122());
+        $receipt = ['uploadId' => $this->body()['id'], 'lines' => [
+            ['name' => 'Pizza', 'quantity' => '1', 'amount' => 1200, 'assignments' => [$author => null, $boris => null]],
+            ['name' => 'Gift', 'quantity' => '1', 'amount' => 0, 'method' => 'percent', 'assignments' => [$author => 100, $vera => 0]],
+            ['name' => 'Water', 'quantity' => '1', 'amount' => 0, 'method' => 'parts', 'assignments' => [$boris => 1, $vera => 0]],
+            ['name' => 'Sample', 'quantity' => '1', 'amount' => 0, 'method' => 'exact', 'assignments' => [$boris => 0]],
+        ], 'discount' => 0, 'remainder' => []];
+        $cmd = array_replace($this->command(), ['totalAmount' => 1200, 'currency' => 'EUR', 'receipt' => $receipt]);
+        $this->request('POST', '/api/v1/debts', 0, $cmd, Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        $path = '/api/v1/debts/'.$this->body()['id'];
+        $this->request('GET', $path.'/photos/1', 2);
+        self::assertResponseStatusCodeSame(404);
+        $this->request('GET', $path, 2);
+        self::assertResponseStatusCodeSame(404);
+        $this->request('GET', $path, 0);
+        self::assertResponseIsSuccessful();
+        self::assertCount(2, $this->body()['participants']);
+        $lines = $this->body()['receipt']['lines'];
+        self::assertSame([$author => 100], $lines[1]['assignments']);
+        self::assertSame([$boris => 1], $lines[2]['assignments']);
+        self::assertSame([$boris => 0], $lines[3]['assignments']);
+    }
+
     public function testReceiptUploadsRejectInvalidPhotosAndReplayOneDraft(): void
     {
         $path = '/api/v1/debts/receipt-uploads';
@@ -192,6 +306,41 @@ final class FinancialHttpTest extends WebTestCase
         self::assertSame(2, $this->body()['version']);
         self::assertEquals([$peer => null], $this->body()['receipt']['lines'][0]['assignments']);
         self::assertSame([], $this->body()['receipt']['photos']);
+    }
+
+    public function testExactDinarSplitReconcilesAnExistingEuroPaymentAcrossEdits(): void
+    {
+        [$payer, $boris, $vera] = $this->users;
+        $key = static fn (): string => Uuid::v4()->toRfc4122();
+        $command = array_replace($this->command(), [
+            'currency' => 'RSD', 'manualRate' => '120', 'totalAmount' => 150000,
+            'split' => ['method' => 'exact', 'values' => [$payer => 0, $boris => 120000, $vera => 30000]],
+        ]);
+        $this->request('POST', '/api/v1/debts', 0, $command, $key());
+        self::assertResponseStatusCodeSame(201);
+        $debt = $this->body();
+        $member = array_values(array_filter($debt['participants'], static fn (array $p): bool => $p['user']['id'] === $boris))[0];
+        $share = $member['transferId'];
+        $this->request('POST', '/api/v1/connects/'.$member['connectId'].'/transfers', 1, ['senderId' => $boris, 'receiverId' => $payer, 'amount' => 500, 'currency' => 'EUR', 'manualRate' => '120', 'relatedTransferId' => $share], $key());
+        self::assertResponseStatusCodeSame(201);
+        $payment = $this->body()['id'];
+        $path = '/api/v1/debts/'.$debt['id'];
+        unset($command['payerId']);
+        foreach ([[90000, 30000, 0], [48000, 0, 100], [0, null, null]] as $index => [$amount, $remaining, $excess]) {
+            $command['split']['values'][$boris] = $amount;
+            $command['split']['values'][$payer] = 120000 - $amount;
+            $this->request('PUT', $path, 0, $command, etag: '"'.($index + 1).'"');
+            self::assertResponseIsSuccessful();
+            $this->request('GET', '/api/v1/transfers/'.$payment, 1);
+            self::assertResponseIsSuccessful();
+            self::assertSame($payment, $this->body()['id']);
+            self::assertSame($share, $this->body()['relatedTransferId']);
+            self::assertSame('120', $this->body()['settlementRate']);
+            self::assertSame($remaining, $this->body()['shareRemainingAmount']);
+            self::assertSame($excess, $this->body()['excessAmount']);
+        }
+        $this->request('GET', $path, 1);
+        self::assertResponseStatusCodeSame(404);
     }
 
     public function testChangingOnlyReceiptAssignmentsReconcilesOneHistoricalPayment(): void

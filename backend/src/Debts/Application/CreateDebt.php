@@ -20,7 +20,7 @@ use App\Transfers\Application\Api\AutomaticShares;
 
 final readonly class CreateDebt
 {
-    public function __construct(private DebtRepositoryPort $repository, private DebtRuntimePort $runtime, private DebtIdempotencyPort $idempotency, private AccountAccess $accounts, private ConnectAccess $connects, private AutomaticShares $shares, private DebtViews $views, private ExchangeMarket $market, private ReceiptAllocation $allocation, private ReceiptStorage $receipts)
+    public function __construct(private DebtRepositoryPort $repository, private DebtRuntimePort $runtime, private DebtIdempotencyPort $idempotency, private AccountAccess $accounts, private ConnectAccess $connects, private AutomaticShares $shares, private DebtViews $views, private ExchangeMarket $market, private ReceiptAllocation $allocation, private ReceiptStorage $receipts, private ExpenseAllocation $expenses)
     {
     }
 
@@ -71,6 +71,15 @@ final readonly class CreateDebt
                     throw new ApplicationFailure(ApplicationFailureCode::InactiveUser);
                 }
             }
+            $split = $command->split;
+            if (null !== $split) {
+                $amounts = $this->expenses->shares($split, $command->totalAmount, $users);
+                $users = array_values(array_filter($users, static fn (string $id): bool => $id === $authorId || $id === $command->payerId || $amounts[$id] > 0));
+                if ([] === array_diff($users, [$command->payerId])) {
+                    throw new ApplicationFailure(ApplicationFailureCode::InvalidParticipant);
+                }
+                $split = ExpenseAllocation::retain($split, $users);
+            }
             $now = $this->runtime->now();
             $debtId = $this->runtime->newId();
             $participants = [];
@@ -82,13 +91,14 @@ final readonly class CreateDebt
             $targetCurrency = $profileCurrency;
             $this->market->validateManualRate($currency, $targetCurrency, $command->manualRate);
             $rateCurrency = null === $command->manualRate ? null : $targetCurrency;
-            $debt = new Debt($debtId, $command->title, $command->description, new Money($command->totalAmount, $currency, $command->manualRate, $rateCurrency), $command->payerId, $authorId, $now, $participants);
+            $debt = new Debt($debtId, $command->title, $command->description, new Money($command->totalAmount, $currency, $command->manualRate, $rateCurrency), $command->payerId, $authorId, $now, $participants, split: $split);
             $this->repository->save($debt);
             if (null !== $command->receipt) {
+                $receipt = ReceiptAllocation::withoutZeroAssignments($command->receipt);
                 if (null === $command->receipt['uploadId']) {
-                    $this->receipts->saveManual($authorId, $debtId, $command->receipt);
+                    $this->receipts->saveManual($authorId, $debtId, $receipt);
                 } else {
-                    $this->receipts->attach($command->receipt['uploadId'], $authorId, $debtId, $command->receipt);
+                    $this->receipts->attach($command->receipt['uploadId'], $authorId, $debtId, $receipt);
                 }
             }
             $participantIds = array_map(static fn (DebtParticipant $p): string => $p->userId, $participants);

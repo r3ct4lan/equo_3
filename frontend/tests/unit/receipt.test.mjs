@@ -16,6 +16,20 @@ test('previews final individual shares and requires every unit and the printed d
   assert.deepEqual(preview([row('20', { anna: null }), row('10', { boris: null })], '24', 600), { anna: 1600, boris: 800 })
 })
 
+test('excludes zero weights on free items and preserves explicit gift recipients', () => {
+  const lines = [
+    row('12', { anna: null, boris: null }),
+    { ...row('0', { anna: '100', vera: '0' }), method: 'percent' },
+    { ...row('0', { boris: '1', vera: '0' }), method: 'parts' },
+    { ...row('0', { guest: '0' }), method: 'exact' }
+  ]
+  const { shares, receipt } = prepareReceipt(draft(lines), '12', 'EUR')
+  assert.deepEqual(shares, { anna: 600, boris: 600, guest: 0 })
+  assert.deepEqual(receipt.lines[1].assignments, { anna: 100 })
+  assert.deepEqual(receipt.lines[2].assignments, { boris: 1 })
+  assert.deepEqual(receipt.lines[3].assignments, { guest: 0 })
+})
+
 test('derives distinct expense members from item and remainder assignments while retaining a non-paying author', () => {
   const receipt = draft([row('2', { anna: null }), row('1', { anna: null, boris: null })], 0, { vera: null })
   const { shares } = prepareReceipt(receipt, '4', 'EUR')

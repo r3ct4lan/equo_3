@@ -1,15 +1,28 @@
 <script setup lang="ts">
 import type { BriefUser } from '~/types/finance'
 import type { Assignments } from '~/types/receipt'
+import { expenseSplitOptions, isWeightedSplit, type WeightedSplitMethod } from '~/utils/expense-split'
 
 type Person = BriefUser & { email?: string | null }
-defineProps<{ quantity: string, label: string, debtId?: string, review?: boolean }>()
+const props = defineProps<{ quantity: string, label: string, amount: number | null, currency: string, debtId?: string, review?: boolean }>()
 const assignments = defineModel<Assignments>({ required: true })
+const method = defineModel<WeightedSplitMethod | undefined>('method')
 const people = defineModel<Person[]>('people', { required: true })
 const emit = defineEmits<{ confirm: [] }>()
 const { t } = useTranslation()
 const id = useId()
-const byQuantity = computed(() => Object.values(assignments.value).some(v => v !== null))
+const byQuantity = ref(!method.value && Object.values(assignments.value).some(value => value !== null))
+watch([method, assignments], ([value, current]) => {
+  if (value) byQuantity.value = false
+  else if (Object.values(current).some(entry => entry !== null)) byQuantity.value = true
+})
+const options = computed(() => {
+  const choices = expenseSplitOptions.map(option => ({ value: String(option.value), label: t(option.label) }))
+  if (byQuantity.value || props.quantity !== '1') {
+    choices.splice(1, 0, { value: 'quantity', label: t('Assign by quantity') })
+  }
+  return choices
+})
 const knownPeople = computed(() => new Map(people.value.map(person => [person.id, person])))
 const selected = computed({
   get: () => Object.keys(assignments.value).flatMap(id => knownPeople.value.get(id) ?? []),
@@ -21,12 +34,17 @@ const selected = computed({
       people.value = [...known.values()]
     }
     if (selection.length === Object.keys(assignments.value).length && selection.every(person => Object.hasOwn(assignments.value, person.id))) return
-    assignments.value = Object.fromEntries(selection.map(person => [person.id, byQuantity.value ? (assignments.value[person.id] ?? '') : null]))
+    assignments.value = Object.fromEntries(selection.map(person => [person.id, assignments.value[person.id] ?? (byQuantity.value ? '' : null)]))
     emit('confirm')
   }
 })
-function toggle(enabled: boolean) {
-  assignments.value = Object.fromEntries(selected.value.map(person => [person.id, enabled ? '' : null]))
+function changeMethod(value: string) {
+  const next = isWeightedSplit(value) ? value : undefined
+  if (next === method.value && byQuantity.value === (value === 'quantity')) return
+  method.value = next
+  byQuantity.value = value === 'quantity'
+  const initial = value === 'equal' ? null : ''
+  assignments.value = Object.fromEntries(selected.value.map(person => [person.id, initial]))
   emit('confirm')
 }
 </script>
@@ -36,21 +54,28 @@ function toggle(enabled: boolean) {
     class="stack"
     data-testid="receipt-assignment"
   >
-    <DebtPeoplePicker
-      v-model="selected"
+    <ExpenseSplitFields
+      v-model="assignments"
+      v-model:people="selected"
+      :method="method"
+      :total="amount"
+      :currency="currency"
       :label="label"
       :debt-id="debtId"
-      selected-list
+      :autofill="!debtId"
+      hide-preview
+      @update:model-value="emit('confirm')"
     />
-    <label
-      v-if="selected.length && (quantity !== '1' || byQuantity)"
-      class="checkbox-label"
-    >
-      <UiCheckbox
-        :model-value="byQuantity"
-        @update:model-value="toggle(Boolean($event))"
-      /> {{ t('Assign by quantity') }}
-    </label>
+    <UiField v-if="selected.length">
+      <label :for="id + '-method'">{{ t('Split method') }}</label>
+      <UiSelect
+        :id="id + '-method'"
+        :label="t('Split method')"
+        :model-value="method ?? (byQuantity ? 'quantity' : 'equal')"
+        :options="options"
+        @update:model-value="changeMethod"
+      />
+    </UiField>
     <template v-if="byQuantity">
       <UiField
         v-for="person in selected"

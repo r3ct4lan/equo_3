@@ -132,6 +132,8 @@ Responsive variants use the default Tailwind breakpoints. */
   --participants-list-max-height: 80vh;
   --language-select-width: 5.5rem;
   --language-menu-width: 9rem;
+  --expense-split-entry-width: 4.5rem;
+  --expense-split-exact-width: 6.5rem;
   --control-check-size: 1rem;
   --header-height: 4rem;
   --viewport-min: 20rem;

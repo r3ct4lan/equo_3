@@ -11,6 +11,7 @@ const props = withDefaults(defineProps<{
   single?: boolean
   selectedList?: boolean
   choices?: Person[]
+  fixedPeople?: Person[]
   disabled?: boolean
   emptyText?: string
   notFoundText?: string
@@ -21,6 +22,7 @@ const props = withDefaults(defineProps<{
   single: false,
   selectedList: false,
   choices: undefined,
+  fixedPeople: () => [],
   disabled: false,
   emptyText: undefined,
   notFoundText: undefined
@@ -41,7 +43,7 @@ let retryCursor: string | null = null
 let controller: AbortController | null = null
 let timer: ReturnType<typeof setTimeout> | undefined
 let generation = 0
-const selectedIds = computed(() => new Set(selected.value.map(person => person.id)))
+const selectedIds = computed(() => new Set([...props.fixedPeople, ...selected.value].map(person => person.id)))
 function available(person: Person): boolean {
   return !props.excludeIds.includes(person.id) && (!props.selectedList || !selectedIds.value.has(person.id))
 }
@@ -61,11 +63,13 @@ function option(person: Person): SelectOption {
 }
 const options = computed(() => visible.value.map(option))
 const selection = computed(() => props.single ? (selected.value[0] ? option(selected.value[0]) : null) : selected.value.map(option))
-const selectedRows = computed(() => selected.value.map((person) => {
+const selectedRows = computed(() => [...props.fixedPeople, ...selected.value].map((person) => {
   const self = state.value.user
   const isSelf = person.id === self?.id
   return {
+    person,
     id: person.id,
+    locked: props.fixedPeople.some(fixed => fixed.id === person.id) || props.lockedIds.includes(person.id),
     name: displayName(person),
     email: isSelf ? self.email : person.email,
     isSelf
@@ -240,15 +244,24 @@ const { t } = useTranslation()
             {{ person.email }}
           </UiText>
         </div>
-        <UiButton
-          v-if="!lockedIds.includes(person.id)"
-          variant="link"
-          size="icon"
-          icon="close"
-          :aria-label="person.isSelf ? t('Remove me') : `${t('Remove')} ${person.name}`"
-          :disabled="disabled"
-          @click="remove(person.id, $event)"
-        />
+        <div
+          v-if="$slots.selected || !person.locked"
+          class="people-picker__row-actions"
+        >
+          <slot
+            name="selected"
+            :person="person.person"
+          />
+          <UiButton
+            v-if="!person.locked"
+            variant="link"
+            size="icon"
+            icon="close"
+            :aria-label="person.isSelf ? t('Remove me') : `${t('Remove')} ${person.name}`"
+            :disabled="disabled"
+            @click="remove(person.id, $event)"
+          />
+        </div>
       </li>
     </ul>
     <UiMultiselect

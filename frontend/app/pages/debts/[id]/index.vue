@@ -288,7 +288,7 @@ const receiptRemainder = computed(() => {
                 v-for="(participant, assignmentIndex) in debt.participants.filter(p => Object.hasOwn(line.assignments, p.user.id))"
                 :key="participant.user.id"
               >
-                {{ assignmentIndex ? ' · ' : '' }}{{ participant.user.name }} {{ line.assignments[participant.user.id] ?? '' }}
+                {{ assignmentIndex ? ' · ' : '' }}{{ participant.user.name }} {{ line.method ? '' : line.assignments[participant.user.id] ?? '' }}
               </template>
             </UiText>
           </li>

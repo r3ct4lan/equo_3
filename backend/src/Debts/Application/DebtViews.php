@@ -53,9 +53,22 @@ final readonly class DebtViews
         $receipt = $includeParticipantConnects ? $this->receipts->saved($debt->id) : null;
         if (null !== $receipt) {
             $receipt['photos'] = $this->receipts->photoNumbers($debt->id);
+            if (!$canEdit) {
+                foreach ($receipt['lines'] as &$line) {
+                    if (isset($line['method'])) {
+                        $line['assignments'] = array_fill_keys(array_keys($line['assignments']), null);
+                        unset($line['method']);
+                    }
+                }
+                unset($line);
+                if (isset($receipt['remainderMethod'])) {
+                    $receipt['remainder'] = array_fill_keys(array_keys($receipt['remainder']), null);
+                    unset($receipt['remainderMethod']);
+                }
+            }
         }
 
-        return [...(null === $receipt ? [] : ['receipt' => $receipt]), 'id' => $debt->id, 'title' => $debt->title, 'description' => $debt->description, 'viewerCurrency' => $viewerCurrency, 'equivalentAmount' => $convert($money->minorUnits), 'currency' => $money->currency, 'manualRate' => $debt->totalAmount->manualRate, 'rateCurrency' => $debt->totalAmount->rateCurrency, 'totalAmount' => $debt->totalAmount->minorUnits, 'payer' => $payer, 'createdBy' => $author, 'includePayerInSplit' => $debt->includePayerInSplit(), 'participantCount' => count($participants), 'shareAmount' => $debt->uniformShare(), 'participants' => $participants, 'isDeleted' => $debt->isDeleted, 'canEdit' => $canEdit, 'canDelete' => $canEdit, 'version' => $debt->version, 'createdAt' => self::date($debt->createdAt)];
+        return [...($canEdit && $includeParticipantConnects && null !== $debt->split ? ['split' => $debt->split] : []), ...(null === $receipt ? [] : ['receipt' => $receipt]), 'id' => $debt->id, 'title' => $debt->title, 'description' => $debt->description, 'viewerCurrency' => $viewerCurrency, 'equivalentAmount' => $convert($money->minorUnits), 'currency' => $money->currency, 'manualRate' => $debt->totalAmount->manualRate, 'rateCurrency' => $debt->totalAmount->rateCurrency, 'totalAmount' => $debt->totalAmount->minorUnits, 'payer' => $payer, 'createdBy' => $author, 'includePayerInSplit' => $debt->includePayerInSplit(), 'participantCount' => count($participants), 'shareAmount' => $debt->uniformShare(), 'participants' => $participants, 'isDeleted' => $debt->isDeleted, 'canEdit' => $canEdit, 'canDelete' => $canEdit, 'version' => $debt->version, 'createdAt' => self::date($debt->createdAt)];
     }
 
     public static function date(DateTimeImmutable $date): string

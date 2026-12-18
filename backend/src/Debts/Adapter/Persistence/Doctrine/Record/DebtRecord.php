@@ -32,12 +32,14 @@ class DebtRecord
         #[ORM\Column(length: 3, options: ['default' => 'EUR'])] private string $currency = 'EUR',
         #[ORM\Column(name: 'manual_rate', type: Types::TEXT, nullable: true)] private ?string $manualRate = null,
         #[ORM\Column(name: 'rate_currency', length: 3, nullable: true)] private ?string $rateCurrency = null,
+        /** @var array{method:string,values:array<string,int>}|null */
+        #[ORM\Column(type: Types::JSONB, nullable: true)] private ?array $split = null,
     ) {
     }
 
     /** @param list<DebtParticipant> $participants */
     public function toDomain(array $participants): Debt
     {
-        return new Debt($this->id, $this->title, $this->description, new Money($this->totalAmount, $this->currency, $this->manualRate, $this->rateCurrency), $this->payerId, $this->createdById, $this->createdAt, $participants, $this->isDeleted, $this->version);
+        return new Debt($this->id, $this->title, $this->description, new Money($this->totalAmount, $this->currency, $this->manualRate, $this->rateCurrency), $this->payerId, $this->createdById, $this->createdAt, $participants, $this->isDeleted, $this->version, $this->split);
     }
 }

@@ -32,6 +32,7 @@ services:
             - '../src/*/Adapter/Persistence/Doctrine/Record/'
             - '../src/Infrastructure/*/Persistence/Doctrine/Record/'
 
+    App\Debts\Domain\ExpenseSplit: ~
     App\Debts\Domain\ReceiptSplit: ~
     App\Debts\Domain\ReceiptArithmetic: '@App\Debts\Adapter\ExactReceiptArithmetic'
 

@@ -18,6 +18,10 @@ final class ReceiptSplitTest extends TestCase
         $two = ['a' => null, 'b' => null];
         $three = [...$two, 'c' => null];
         $row = static fn (int $amount, array $assigned, string $quantity = '1'): array => ['name' => 'item', 'quantity' => $quantity, 'amount' => $amount, 'assignments' => $assigned];
+        yield 'pizza by parts and equal water' => [1600, [$row(1200, ['a' => 1, 'b' => 3]) + ['method' => 'parts'], $row(400, $two)], 0, [], ['a' => 500, 'b' => 1100]];
+        yield 'percent exact and quantity' => [1800, [$row(1000, ['a' => 60, 'b' => 40]) + ['method' => 'percent'], $row(500, ['a' => 200, 'b' => 300]) + ['method' => 'exact'], $row(300, ['a' => '1', 'b' => '2'], '3')], 0, [], ['a' => 900, 'b' => 900]];
+        yield 'exact assignments precede discount' => [2400, [$row(3000, ['a' => 2000, 'b' => 1000]) + ['method' => 'exact']], 600, [], ['a' => 1600, 'b' => 800]];
+        yield 'round weighted rows only once' => [300, [$row(100, ['a' => 1, 'b' => 1, 'c' => 1]) + ['method' => 'parts'], $row(200, ['a' => 1, 'b' => 1, 'c' => 1]) + ['method' => 'parts']], 0, [], ['a' => 100, 'b' => 100, 'c' => 100]];
         yield 'pizza' => [1200, [$row(1200, $two)], 0, [], ['a' => 600, 'b' => 600]];
         yield 'three coffees' => [1200, [$row(1200, ['a' => '1', 'b' => '2'], '3')], 0, [], ['a' => 400, 'b' => 800]];
         yield 'missing row' => [3000, [$row(2600, $two)], 0, ['a' => null], ['a' => 1700, 'b' => 1300]];

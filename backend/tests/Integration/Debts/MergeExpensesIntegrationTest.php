@@ -71,6 +71,21 @@ final class MergeExpensesIntegrationTest extends KernelTestCase
         self::assertSame(4500, $transfers->find($primaryShare)->amount);
     }
 
+    public function testMergeAddsWeightsButKeepsPreviouslyRoundedAmountsOnRename(): void
+    {
+        [$primary, $joined, $payer] = $this->people(3);
+        $create = self::getContainer()->get('test.create_debt');
+        $split = ['method' => 'parts', 'values' => [$primary => 1, $joined => 1, $payer => 1]];
+        $debt = $create->handle(new CreateDebtCommand('Dinner', null, 1000, $payer, [$primary, $joined], true, Uuid::v4()->toRfc4122(), split: $split), $payer)['body'];
+        $repo = new DoctrineDebtRepository($this->db);
+        $merge = new MergeExpenses($repo, new DoctrineMergeExpenseRepository($this->db, self::getContainer()->get(\App\Transfers\Application\Api\ReconcileShare::class)));
+        $merge->apply($primary, $joined);
+        $merged = $repo->find($debt['id']);
+        self::assertEquals(['method' => 'parts', 'values' => [$primary => 2, $payer => 1]], $merged?->split);
+        $updated = self::getContainer()->get('test.update_debt')->handle(new UpdateDebtCommand($debt['id'], 'Renamed', null, 1000, [$primary], true, 2, split: $merged?->split), $payer);
+        self::assertEqualsCanonicalizing([668, 334], array_column($updated['participants'], 'shareAmount'));
+    }
+
     public function testMergedReceiptKeepsTwoRoundedSharesAndTransfersTheirAssignments(): void
     {
         [$primary, $joined, $payer] = $this->people(3);

@@ -106,6 +106,77 @@ final class DebtUpdateHttpTest extends WebTestCase
         return ['title' => 'Updated dinner', 'description' => 'New description', 'totalAmount' => 1201, 'participantIds' => [$this->users[1]], 'includePayerInSplit' => false];
     }
 
+    public function testChangingSplitPreservesTheVersionedHistoryAndValidatesPercentRemoval(): void
+    {
+        [$author, $boris, $vera] = $this->users;
+        $command = array_replace($this->command(), ['totalAmount' => 6000, 'split' => ['method' => 'parts', 'values' => [$author => 1, $boris => 2, $vera => 3]]]);
+        $this->request('POST', '/api/v1/debts', 0, $command, Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        $path = '/api/v1/debts/'.$this->body()['id'];
+        unset($command['payerId']);
+        $invalid = array_replace($command, ['participantIds' => [$boris, $vera, $vera], 'split' => ['method' => 'parts', 'values' => [$author => 1, $boris => 2, $vera => 0]]]);
+        $this->request('PUT', $path, 0, $invalid, etag: '"1"');
+        $this->failure(422, 'INVALID_PARTICIPANT');
+        $command['participantIds'] = [$boris];
+        unset($command['split']['values'][$vera]);
+        $this->request('PUT', $path, 0, $command, etag: '"1"');
+        self::assertResponseIsSuccessful();
+        $byUser = array_column(array_column($this->body()['participants'], 'user'), 'id');
+        self::assertEqualsCanonicalizing([$author, $boris], $byUser);
+        self::assertEqualsCanonicalizing([2000, 4000], array_column($this->body()['participants'], 'shareAmount'));
+        $this->request('GET', $path, 2);
+        self::assertResponseStatusCodeSame(404);
+
+        $command['split'] = ['method' => 'percent', 'values' => [$author => 50, $boris => 30]];
+        $this->request('PUT', $path, 0, $command, etag: '"2"');
+        self::assertResponseStatusCodeSame(422);
+        $this->request('GET', $path);
+        self::assertSame(2, $this->body()['version']);
+        self::assertSame('parts', $this->body()['split']['method']);
+        self::assertEqualsCanonicalizing([2000, 4000], array_column($this->body()['participants'], 'shareAmount'));
+
+        $command['split']['values'][$author] = 70;
+        $this->request('PUT', $path, 0, $command, etag: '"2"');
+        self::assertResponseIsSuccessful();
+        self::assertEqualsCanonicalizing([4200, 1800], array_column($this->body()['participants'], 'shareAmount'));
+        $transfer = array_values(array_filter(array_column($this->body()['participants'], 'transferId')))[0];
+        $transferVersion = $this->db->fetchOne('SELECT version FROM transfer WHERE id=?', [$transfer]);
+
+        $command['split'] = ['method' => 'exact', 'values' => [$author => 4200, $boris => 1800]];
+        $this->request('PUT', $path, 0, $command, etag: '"3"');
+        self::assertResponseIsSuccessful();
+        self::assertSame(4, $this->body()['version']);
+        self::assertSame('exact', $this->body()['split']['method']);
+        self::assertSame($transferVersion, $this->db->fetchOne('SELECT version FROM transfer WHERE id=?', [$transfer]));
+        $this->request('PUT', $path, 0, $command, etag: '"3"');
+        $this->failure(409, 'VERSION_CONFLICT');
+
+        $command['title'] = 'Renamed';
+        $this->request('PUT', $path, 0, $command, etag: '"4"');
+        self::assertResponseIsSuccessful();
+        self::assertSame('Renamed', $this->body()['title']);
+        self::assertSame($transferVersion, $this->db->fetchOne('SELECT version FROM transfer WHERE id=?', [$transfer]));
+    }
+
+    public function testReceiptPartRemovalReusesTheRemainingWeights(): void
+    {
+        [$author, $boris, $vera] = $this->users;
+        $receipt = ['uploadId' => null, 'discount' => 0, 'remainder' => [], 'lines' => [
+            ['name' => 'Pizza', 'quantity' => '1', 'amount' => 1200, 'method' => 'parts', 'assignments' => [$author => 1, $boris => 1, $vera => 2]],
+        ]];
+        $command = array_replace($this->command(), ['totalAmount' => 1200, 'currency' => 'EUR', 'receipt' => $receipt]);
+        $this->request('POST', '/api/v1/debts', 0, $command, Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        $path = '/api/v1/debts/'.$this->body()['id'];
+        unset($command['payerId'], $command['receipt']['lines'][0]['assignments'][$vera]);
+        $command['participantIds'] = [$boris];
+        $this->request('PUT', $path, 0, $command, etag: '"1"');
+        self::assertResponseIsSuccessful();
+        self::assertSame(600, $this->body()['shareAmount']);
+        $this->request('GET', $path, 2);
+        self::assertResponseStatusCodeSame(404);
+    }
+
     public function testUpdateExcludesAndRestoresOriginalRowsAndBothReadModels(): void
     {
         $initial = $this->create();

@@ -13,6 +13,7 @@ import ReceiptScan from '../../app/components/ReceiptScan.vue'
 import { editableLine } from '../../app/utils/receipt'
 import CurrencySelect from '../../app/components/CurrencySelect.vue'
 import DebtPeoplePicker from '../../app/components/DebtPeoplePicker.vue'
+import EditDebtForm from '../../app/components/EditDebtForm.vue'
 import CreateDebtForm from '../../app/components/CreateDebtForm.vue'
 import NewDebtPage from '../../app/pages/debts/new.vue'
 import ConnectPage from '../../app/pages/connects/[id].vue'
@@ -86,7 +87,7 @@ async function fill(wrapper: Awaited<ReturnType<typeof mountSuspended>>): Promis
   await wrapper.get('[data-value="other"]').trigger('click')
 }
 
-async function selectSplitMethod(wrapper: Awaited<ReturnType<typeof mountSuspended>>, value: 'equal' | 'items'): Promise<void> {
+async function selectSplitMethod(wrapper: Awaited<ReturnType<typeof mountSuspended>>, value: 'equal' | 'items' | 'exact' | 'percent' | 'parts'): Promise<void> {
   await wrapper.get('input[aria-label="Split method"]').trigger('focus')
   await wrapper.get(`[data-value="${value}"]`).trigger('click')
 }
@@ -98,6 +99,248 @@ describe('financial journey components', () => {
     navigation.mockReset().mockResolvedValue(undefined)
     signedIn()
   })
+  it('fills and recalculates an exact remainder until the author types into it', async () => {
+    const wrapper = await mountSuspended(CreateDebtForm)
+    signedIn()
+    await flushPromises()
+    const vera = { id: 'vera', name: 'Vera', isActive: true, email: null }
+    await fill(wrapper)
+    await wrapper.get('#debt-amount').setValue('30')
+    wrapper.getComponent(DebtPeoplePicker).vm.$emit('update:modelValue', [self, { ...other, email: null }, vera])
+    await selectSplitMethod(wrapper, 'exact')
+    const input = (id: string) => wrapper.get<HTMLInputElement>('[data-testid="split-value-' + id + '"]')
+    await input('self').setValue('8')
+    await input('other').setValue('9')
+    expect(input('vera').element.value).toBe('13.00')
+    await input('self').setValue('10')
+    expect(input('vera').element.value).toBe('11.00')
+    await input('vera').setValue('13')
+    expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeDefined()
+    await input('self').setValue('8')
+    expect(input('vera').element.value).toBe('13')
+    expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('form').trigger('submit')
+    expect(auth.protectedRequest).toHaveBeenCalledWith('/v1/debts', expect.objectContaining({
+      body: expect.objectContaining({ split: { method: 'exact', values: { self: 800, other: 900, vera: 1300 } } })
+    }))
+  })
+
+  it('shows percentage previews and blocks fractional or excessive values', async () => {
+    const wrapper = await mountSuspended(CreateDebtForm)
+    await wrapper.get('#debt-title').setValue('Dinner')
+    await wrapper.get('#debt-amount').setValue('80')
+    wrapper.getComponent(DebtPeoplePicker).vm.$emit('update:modelValue', [self, other, { id: 'vera', name: 'Vera', isActive: true }])
+    await selectSplitMethod(wrapper, 'percent')
+    const input = (id: string) => wrapper.get<HTMLInputElement>('[data-testid="split-value-' + id + '"]')
+    await input('self').setValue('50')
+    await input('other').setValue('30')
+    expect(input('vera').element.value).toBe('20')
+    expect(wrapper.text()).toContain('€24.00')
+    await input('self').setValue('70.5')
+    expect(input('self').element.value).toBe('50')
+    await input('self').setValue('75')
+    expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeDefined()
+    await input('self').setValue('60')
+    expect(input('vera').element.value).toBe('10')
+    await input('vera').setValue('20')
+    await input('self').setValue('50')
+    expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeUndefined()
+  })
+
+  it.each([
+    ['percent', '80', '50', '30', '20'],
+    ['exact', '30', '8', '9', '13.00']
+  ] as const)('fills the last blank %s again after the author clears two fields', async (method, total, first, second, rest) => {
+    const wrapper = await mountSuspended(CreateDebtForm)
+    signedIn()
+    await flushPromises()
+    await wrapper.get('#debt-amount').setValue(total)
+    wrapper.getComponent(DebtPeoplePicker).vm.$emit('update:modelValue', [self, other, { id: 'vera', name: 'Vera', isActive: true }])
+    await selectSplitMethod(wrapper, method)
+    const input = (id: string) => wrapper.get<HTMLInputElement>('[data-testid="split-value-' + id + '"]')
+    await input('self').setValue(first)
+    await input('other').setValue(second)
+    expect(input('vera').element.value).toBe(rest)
+    await input('vera').setValue('')
+    await input('other').setValue('')
+    expect(input('other').element.value).toBe('')
+    expect(input('vera').element.value).toBe('')
+    await input('other').setValue(second)
+    expect(input('vera').element.value).toBe(rest)
+    expect(input('vera').element.closest('[data-participant-id]')?.getAttribute('data-participant-id')).toBe('vera')
+    await input('other').setValue('abc')
+    expect(input('other').element.value).toBe(second)
+    if (method === 'exact') {
+      await input('other').setValue('9,50')
+      expect(input('vera').element.value).toBe('12.50')
+      await input('other').setValue('9,500')
+      expect(input('other').element.value).toBe('9,50')
+    }
+  })
+
+  it('defaults parts to one for existing and newly selected people', async () => {
+    const wrapper = await mountSuspended(CreateDebtForm)
+    signedIn()
+    await flushPromises()
+    await wrapper.get('#debt-amount').setValue('60')
+    const picker = wrapper.getComponent(DebtPeoplePicker)
+    picker.vm.$emit('update:modelValue', [self, other])
+    await selectSplitMethod(wrapper, 'parts')
+    const input = (id: string) => wrapper.get<HTMLInputElement>('[data-testid="split-value-' + id + '"]')
+    expect(input('self').element.value).toBe('1')
+    expect(input('other').element.value).toBe('1')
+    await input('other').setValue('2')
+    picker.vm.$emit('update:modelValue', [self, other, { id: 'vera', name: 'Vera', isActive: true }])
+    await flushPromises()
+    expect(input('other').element.value).toBe('2')
+    expect(input('vera').element.value).toBe('1')
+    await input('other').setValue('2.5')
+    expect(input('other').element.value).toBe('2')
+    expect(input('vera').element.closest('[data-participant-id]')?.getAttribute('data-participant-id')).toBe('vera')
+  })
+
+  it('previews equal shares when replacing saved percentages without changing the total or people', async () => {
+    const wrapper = await mountSuspended(EditDebtForm, { props: {
+      debt: {
+        ...debt, currency: 'EUR', totalAmount: 8000, shareAmount: null, split: { method: 'percent', values: { self: 70, other: 30 } },
+        participants: debt.participants.map(person => ({ ...person, shareAmount: person.isPayer ? 5600 : 2400 }))
+      },
+      etag: '"1"'
+    } })
+    signedIn()
+    await flushPromises()
+    await selectSplitMethod(wrapper, 'equal')
+    expect(wrapper.text()).toContain('Each share: €40.00')
+    expect(wrapper.text()).toContain('Every current share will be recalculated.')
+    expect(wrapper.text()).not.toContain('Current shares will stay the same.')
+    await wrapper.get('form').trigger('submit')
+    expect(auth.protectedRequest).toHaveBeenCalledWith('/v1/debts/debt', expect.objectContaining({
+      body: expect.objectContaining({ split: { method: 'equal' } })
+    }))
+  })
+
+  it.each([
+    ['percent', '70', '30', { self: 70, other: 30 }],
+    ['exact', '56', '24.00', { self: 5600, other: 2400 }]
+  ] as const)('fills and submits the last blank when changing an equal expense to %s', async (method, first, rest, values) => {
+    const wrapper = await mountSuspended(EditDebtForm, { props: {
+      debt: { ...debt, currency: 'EUR', totalAmount: 8000, shareAmount: 4000 },
+      etag: '"1"'
+    } })
+    signedIn()
+    await flushPromises()
+    await selectSplitMethod(wrapper, method)
+    await wrapper.get('[data-testid="split-value-self"]').setValue(first)
+    expect(wrapper.get<HTMLInputElement>('[data-testid="split-value-other"]').element.value).toBe(rest)
+    expect(wrapper.get<HTMLButtonElement>('button[type=submit]').element.disabled).toBe(false)
+    await wrapper.get('form').trigger('submit')
+    expect(auth.protectedRequest).toHaveBeenCalledWith('/v1/debts/debt', expect.objectContaining({
+      body: expect.objectContaining({ split: { method, values } })
+    }))
+  })
+
+  it('keeps saved exact assignments when the expense total changes', async () => {
+    const wrapper = await mountSuspended(EditDebtForm, { props: {
+      debt: { ...debt, currency: 'EUR', totalAmount: 3000, split: { method: 'exact', values: { self: 800, other: 2200 } } },
+      etag: '"1"'
+    } })
+    await wrapper.get('#edit-amount').setValue('32')
+    const input = (id: string) => wrapper.get<HTMLInputElement>('[data-testid="split-value-' + id + '"]')
+    expect(input('self').element.value).toBe('8.00')
+    expect(input('other').element.value).toBe('22.00')
+    expect(wrapper.text()).toContain('€2.00')
+    expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeDefined()
+    await input('self').setValue('10')
+    expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('form').trigger('submit')
+    expect(auth.protectedRequest).toHaveBeenCalledWith('/v1/debts/debt', expect.objectContaining({
+      body: expect.objectContaining({ split: { method: 'exact', values: { self: 1000, other: 2200 } } })
+    }))
+  })
+
+  it.each([
+    ['percent', { self: 50, other: 30, vera: 20 }, 'Left to assign: 20%', true],
+    ['parts', { self: 1, other: 2, vera: 3 }, '€40.00', false]
+  ] as const)('keeps the remaining %s values after removing a participant', async (method, values, preview, disabled) => {
+    const wrapper = await mountSuspended(EditDebtForm, { props: {
+      debt: {
+        ...debt, currency: 'EUR', totalAmount: 6000, split: { method, values },
+        participants: [...debt.participants, { ...debt.participants[1]!, debtParticipantId: 'p2', user: { id: 'vera', name: 'Vera', isActive: true } }]
+      },
+      etag: '"1"'
+    } })
+    await wrapper.get('button[aria-label="Remove Vera"]').trigger('click')
+    expect(wrapper.get<HTMLInputElement>('[data-testid="split-value-other"]').element.value).toBe(String(values.other))
+    expect(wrapper.text()).toContain(preview)
+    expect(wrapper.get<HTMLButtonElement>('button[type=submit]').element.disabled).toBe(disabled)
+  })
+
+  it.each([
+    ['percent', '25', '75', { self: 25, other: 75 }],
+    ['exact', '3', '9.00', { self: 300, other: 900 }]
+  ] as const)('fills the last blank when editing a receipt item from equal to %s', async (method, first, rest, assignments) => {
+    const wrapper = await mountSuspended(EditDebtForm, {
+      props: {
+        debt: {
+          ...debt, currency: 'EUR', totalAmount: 1200, shareAmount: 600, receipt: {
+            uploadId: null, photos: [], discount: 0, remainder: {}, lines: [
+              { name: 'Pizza', quantity: '1', amount: 1200, unitPrice: 1200, assignments: { self: null, other: null } }
+            ]
+          }
+        },
+        etag: '"1"'
+      },
+      attachTo: document.body,
+      global: { stubs: { Teleport: true } }
+    })
+    signedIn()
+    await flushPromises()
+    await wrapper.get('[data-testid="receipt-item-participants"]').trigger('click')
+    await selectSplitMethod(wrapper, method)
+    await wrapper.get('[data-testid="split-value-self"]').setValue(first)
+    expect(wrapper.get<HTMLInputElement>('[data-testid="split-value-other"]').element.value).toBe(rest)
+    await wrapper.findAll('button').find(button => button.text() === 'Done')!.trigger('click')
+    expect(wrapper.text()).toContain('€9.00')
+    await wrapper.get('form').trigger('submit')
+    expect(auth.protectedRequest).toHaveBeenCalledWith('/v1/debts/debt', expect.objectContaining({
+      body: expect.objectContaining({ receipt: expect.objectContaining({ lines: [expect.objectContaining({ method, assignments })] }) })
+    }))
+  })
+
+  it('restores each receipt line independently and recalculates after removing a recipient', async () => {
+    const vera = { id: 'vera', name: 'Vera', isActive: true }
+    const wrapper = await mountSuspended(EditDebtForm, {
+      props: {
+        debt: {
+          ...debt, currency: 'EUR', totalAmount: 1600, receipt: {
+            uploadId: null, photos: [], discount: 0, remainder: {}, lines: [
+              { name: 'Pizza', quantity: '1', amount: 1200, unitPrice: 1200, method: 'parts', assignments: { self: 1, other: 1, vera: 2 } },
+              { name: 'Water', quantity: '1', amount: 400, unitPrice: 400, assignments: { self: null, other: null } }
+            ]
+          },
+          participants: [...debt.participants, { ...debt.participants[1]!, debtParticipantId: 'p2', user: vera, shareAmount: 600 }]
+        },
+        etag: '"1"'
+      },
+      attachTo: document.body,
+      global: { stubs: { Teleport: true } }
+    })
+    signedIn()
+    await flushPromises()
+    await wrapper.get('[data-testid="receipt-item-participants"]').trigger('click')
+    expect(wrapper.get<HTMLInputElement>('[data-testid="split-value-vera"]').element.value).toBe('2')
+    await wrapper.findAll('button').find(button => button.text() === 'Cancel')!.trigger('click')
+    await wrapper.get('button[aria-label="Remove Vera from all items"]').trigger('click')
+    expect(wrapper.text()).toContain('€8.00')
+    await wrapper.get('form').trigger('submit')
+    expect(auth.protectedRequest).toHaveBeenCalledWith('/v1/debts/debt', expect.objectContaining({
+      body: expect.objectContaining({ receipt: expect.objectContaining({ lines: [
+        expect.objectContaining({ method: 'parts', assignments: { self: 1, other: 1 } }),
+        expect.objectContaining({ name: 'Water', assignments: { self: null, other: null } })
+      ] }) })
+    }))
+  })
+
   it('opens receipt capture with the current currency and rejects four photos before calling the API', async () => {
     const wrapper = await mountSuspended(CreateDebtForm)
     const fields = () => wrapper.findAll('#debt-title, #debt-amount, input[aria-label="Who paid?"], input[aria-label="Split method"], input[type=file]')

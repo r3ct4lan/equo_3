@@ -10,6 +10,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 final readonly class CreateDebtRequest
 {
     /** @param list<string>|null $participantIds
+     * @param array<string,mixed>|null $split
      * @param array<string,mixed>|null $receipt
      */
     public function __construct(
@@ -35,6 +36,7 @@ final readonly class CreateDebtRequest
         #[Assert\Regex('/^\d{1,12}(?:\.\d{1,18})?$/D')]
         public ?string $manualRate = null,
         public ?array $receipt = null,
+        public ?array $split = null,
     ) {
     }
 }

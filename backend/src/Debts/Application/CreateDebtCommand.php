@@ -14,13 +14,16 @@ final readonly class CreateDebtCommand
     public string $payerId;
     /** @var list<string> */ public array $participantIds;
     public string $idempotencyKey;
+    /** @var array{method:string,values:array<string,int>}|null */
+    public ?array $split;
 
     /** @param list<string> $participantIds
+     * @param array<string,mixed>|null $split
      * @param array<string,mixed>|null $receipt
      */
-    public function __construct(string $title, public ?string $description, public int $totalAmount, string $payerId, array $participantIds, public bool $includePayerInSplit, string $idempotencyKey, public ?string $currency = null, public ?string $manualRate = null, public ?array $receipt = null)
+    public function __construct(string $title, public ?string $description, public int $totalAmount, string $payerId, array $participantIds, public bool $includePayerInSplit, string $idempotencyKey, public ?string $currency = null, public ?string $manualRate = null, public ?array $receipt = null, ?array $split = null)
     {
-        if ((null !== $receipt && null === $currency) || '' === trim($title) || $totalAmount < 1 || $totalAmount > Money::MAX_MINOR_UNITS || !self::isUuid($payerId) || !self::isUuid($idempotencyKey) || [] === $participantIds) {
+        if ((null !== $receipt && (null === $currency || null !== $split)) || '' === trim($title) || $totalAmount < 1 || $totalAmount > Money::MAX_MINOR_UNITS || !self::isUuid($payerId) || !self::isUuid($idempotencyKey) || [] === $participantIds) {
             throw new ApplicationFailure(ApplicationFailureCode::ValidationError);
         }
         foreach ($participantIds as $id) {
@@ -38,6 +41,7 @@ final readonly class CreateDebtCommand
         $this->payerId = $payerId;
         $this->participantIds = $ids;
         $this->idempotencyKey = strtolower($idempotencyKey);
+        $this->split = null === $split ? null : ExpenseAllocation::normalize($split);
     }
 
     public static function isUuid(string $value): bool
@@ -58,6 +62,10 @@ final readonly class CreateDebtCommand
 
         if (null !== $this->receipt) {
             $data['receipt'] = $this->receipt;
+        }
+
+        if (null !== $this->split) {
+            $data['split'] = $this->split;
         }
 
         return json_encode($data, JSON_THROW_ON_ERROR);

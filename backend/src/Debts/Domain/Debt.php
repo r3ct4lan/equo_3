@@ -9,8 +9,10 @@ use InvalidArgumentException;
 
 final readonly class Debt
 {
-    /** @param list<DebtParticipant> $participants */
-    public function __construct(public string $id, public string $title, public ?string $description, public Money $totalAmount, public string $payerId, public string $createdById, public DateTimeImmutable $createdAt, public array $participants, public bool $isDeleted = false, public int $version = 1)
+    /** @param list<DebtParticipant> $participants
+     * @param array{method:string,values:array<string,int>}|null $split
+     */
+    public function __construct(public string $id, public string $title, public ?string $description, public Money $totalAmount, public string $payerId, public string $createdById, public DateTimeImmutable $createdAt, public array $participants, public bool $isDeleted = false, public int $version = 1, public ?array $split = null)
     {
         if ('' === trim($title) || $version < 1) {
             throw new InvalidArgumentException('Debt fields are invalid.');
@@ -70,13 +72,13 @@ final readonly class Debt
             }
         }
         sort($oldCurrent, SORT_STRING);
-        $splitChanged = $update->receiptChanged || $this->totalAmount->minorUnits !== $update->totalAmount->minorUnits || $oldCurrent !== $ids;
+        $splitChanged = $update->receiptChanged || $update->split !== $this->split || $this->totalAmount->minorUnits !== $update->totalAmount->minorUnits || $oldCurrent !== $ids;
         if (!$splitChanged) {
             if ($this->title === $update->title && $this->description === $update->description && $this->totalAmount == $update->totalAmount) {
                 return $this;
             }
 
-            return new self($this->id, $update->title, $update->description, $update->totalAmount, $this->payerId, $this->createdById, $this->createdAt, $this->participants, false, $this->version + 1);
+            return new self($this->id, $update->title, $update->description, $update->totalAmount, $this->payerId, $this->createdById, $this->createdAt, $this->participants, false, $this->version + 1, $this->split);
         }
         $participants = [];
         $known = [];
@@ -90,7 +92,7 @@ final readonly class Debt
             }
         }
 
-        return new self($this->id, $update->title, $update->description, $update->totalAmount, $this->payerId, $this->createdById, $this->createdAt, $participants, false, $this->version + 1);
+        return new self($this->id, $update->title, $update->description, $update->totalAmount, $this->payerId, $this->createdById, $this->createdAt, $participants, false, $this->version + 1, $update->split);
     }
 
     /** @param array<string,bool> $activeUsers */
@@ -109,7 +111,7 @@ final readonly class Debt
             throw new DebtUpdateRejected(DebtUpdateFailure::VersionConflict);
         }
 
-        return new self($this->id, $this->title, $this->description, $this->totalAmount, $this->payerId, $this->createdById, $this->createdAt, $this->participants, true, $this->version + 1);
+        return new self($this->id, $this->title, $this->description, $this->totalAmount, $this->payerId, $this->createdById, $this->createdAt, $this->participants, true, $this->version + 1, $this->split);
     }
 
     /** @return list<DebtParticipant> */
@@ -195,7 +197,14 @@ final readonly class Debt
             $participants[] = new DebtParticipant($participant->id, $this->id, $user, $participant->createdAt, null === $amount, $amount);
         }
 
-        return new self($this->id, $this->title, $this->description, $this->totalAmount, $payer, $author, $this->createdAt, $participants, $this->isDeleted, $this->version + 1);
+        $split = $this->split;
+        if (null !== $split && array_key_exists($joined, $split['values'])) {
+            $split['values'][$primary] = ($split['values'][$primary] ?? 0) + $split['values'][$joined];
+            unset($split['values'][$joined]);
+            ksort($split['values'], SORT_STRING);
+        }
+
+        return new self($this->id, $this->title, $this->description, $this->totalAmount, $payer, $author, $this->createdAt, $participants, $this->isDeleted, $this->version + 1, $split);
     }
 
     public function accessibleTo(string $userId): bool

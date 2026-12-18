@@ -69,7 +69,7 @@ describe('debt editing and actual response ETag', () => {
     const amountField = wrapper.get('.amount-currency')
     expect(amountField.get('.amount-currency__fixed').text()).toContain('EUR')
     expect(amountField.find('[role="combobox"]').exists()).toBe(false)
-    await wrapper.get('input[role="combobox"]').trigger('focus')
+    await wrapper.get('.people-picker input[role="combobox"]').trigger('focus')
     await flushPromises()
     const memberRow = wrapper.get('[data-participant-id="member"]')
     expect(memberRow.text()).toContain('Casey (inactive)')

@@ -13,7 +13,11 @@ const { locale } = useLocale()
 const difference = computed(() => receiptDifference(draft.value, props.total, props.currency))
 watch(difference, (amount) => {
   if (amount !== -draft.value.discount) draft.value.discount = 0
-  if (amount !== null && amount <= 0) draft.value.remainder = {}
+  if (amount !== null && amount <= 0) {
+    draft.value.remainder = {}
+    delete draft.value.remainderMethod
+    delete draft.value.remainderSeats
+  }
 })
 type ItemDialogMode = 'new' | 'details' | 'participants'
 const editing = ref<{ mode: ItemDialogMode, line: EditableLine } | null>(null)
@@ -89,8 +93,9 @@ function save(): void {
   }
   else if (row) {
     const entries = Object.entries(line.assignments)
-    if (row.review || Object.keys(row.assignments).length !== entries.length || entries.some(([id, quantity]) => row.assignments[id] !== quantity)) {
+    if (row.review || row.method !== line.method || Object.keys(row.assignments).length !== entries.length || entries.some(([id, quantity]) => row.assignments[id] !== quantity)) {
       row.assignments = Object.fromEntries(entries)
+      row.method = line.method
       row.review = false
       delete row.mergedSeats
     }
@@ -230,7 +235,10 @@ function save(): void {
         <ReceiptAssignees
           v-else
           v-model="editing.line.assignments"
+          v-model:method="editing.line.method"
           v-model:people="people"
+          :amount="receiptAmount(editing.line.amount, currency)"
+          :currency="currency"
           :quantity="editing.line.quantity"
           :label="t('Participants')"
           :debt-id="debtId"
