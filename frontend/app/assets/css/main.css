@@ -464,13 +464,13 @@ nav {
 .expense-split-entry {
   display: grid;
   gap: var(--space-1);
-  inline-size: 4.5rem;
+  inline-size: var(--expense-split-entry-width);
   text-align: end;
   font-variant-numeric: tabular-nums;
 }
 
 .expense-split-entry--exact {
-  inline-size: 6.5rem;
+  inline-size: var(--expense-split-exact-width);
 }
 
 .expense-split-entry > input {
