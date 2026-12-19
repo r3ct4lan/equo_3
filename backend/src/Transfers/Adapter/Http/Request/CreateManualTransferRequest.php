@@ -21,6 +21,8 @@ final readonly class CreateManualTransferRequest
         public mixed $amount = null,
         #[Assert\Uuid]
         public ?string $relatedTransferId = null,
+        #[Assert\Uuid]
+        public ?string $relatedDebtId = null,
         #[Assert\Regex('/^[A-Z]{3}$/D')]
         public ?string $currency = null,
         #[Assert\Regex('/^\d{1,12}(?:\.\d{1,18})?$/D')]

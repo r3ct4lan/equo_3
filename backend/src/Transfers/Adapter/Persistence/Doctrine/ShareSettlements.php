@@ -6,6 +6,7 @@ namespace App\Transfers\Adapter\Persistence\Doctrine;
 
 use App\Currency\Application\Api\CurrencyArithmetic;
 use App\Transfers\Application\Api\ReconcileShare;
+use App\Transfers\Domain\DebtObligations;
 use Doctrine\DBAL\Connection;
 
 final readonly class ShareSettlements implements ReconcileShare
@@ -14,7 +15,35 @@ final readonly class ShareSettlements implements ReconcileShare
     {
     }
 
-    /** Rebuild allocations in payment order while holding the share lock inside the writer transaction. */
+    // The original share link survives reassignment. Its debtor and creditor
+    // still consume the same limits as a payment linked to the expense itself.
+    public function settlePayments(string $debtId, DebtObligations $plan, ?string $currency): void
+    {
+        $payments = $this->db->fetchAllAssociative(<<<'SQL'
+            SELECT id, amount, currency, settlement_rate, sender_id, receiver_id, credited_amount, excess_amount
+            FROM transfer
+            WHERE (related_debt_id=:debt OR related_transfer_id IN (SELECT id FROM transfer WHERE debt_id=:debt))
+              AND settlement_rate IS NOT NULL AND NOT is_deleted AND NOT hidden_by_merge
+            ORDER BY settlement_position NULLS FIRST, created_at, id FOR UPDATE
+            SQL, ['debt' => $debtId]);
+        foreach ($payments as $row) {
+            $debtor = $row['sender_id'];
+            $creditor = $row['receiver_id'];
+            $credit = 0;
+            $excess = null;
+            if (null !== $currency) {
+                $allocation = $this->arithmetic->settle((int) $row['amount'], $plan->available($debtor, $creditor), $row['currency'], $currency, $row['settlement_rate']);
+                $credit = $allocation['credited'];
+                $excess = $allocation['excess'];
+                $plan->credit($debtor, $creditor, $credit);
+            }
+            if ($row['credited_amount'] !== $credit || $row['excess_amount'] !== $excess) {
+                $this->db->update('transfer', ['credited_amount' => $credit, 'excess_amount' => $excess], ['id' => $row['id']]);
+            }
+        }
+    }
+
+    /** Legacy merge combines two shares before their account IDs move. */
     public function reconcile(string $shareId): void
     {
         $share = $this->db->fetchAssociative("SELECT amount, currency, is_deleted, hidden_by_merge FROM transfer WHERE id = ? AND type = 'DEBT_SHARE' FOR UPDATE", [$shareId]);
