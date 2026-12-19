@@ -14,7 +14,7 @@ use App\Transfers\Domain\ManualTransferRejected;
 
 final readonly class DeleteManualTransfer
 {
-    public function __construct(private TransferRepositoryPort $repository, private TransferRuntimePort $runtime, private AccountAccess $accounts, private ConnectAccess $connects)
+    public function __construct(private TransferRepositoryPort $repository, private TransferRuntimePort $runtime, private AccountAccess $accounts, private ConnectAccess $connects, private ShareService $shares)
     {
     }
 
@@ -25,6 +25,7 @@ final readonly class DeleteManualTransfer
             if (null === $transfer || !$this->connects->isSide($transfer->connectId, $actorId)) {
                 throw new ApplicationFailure(ApplicationFailureCode::TransferNotAvailable);
             }
+            $targets = $this->shares->lockTargets($transfer);
             $sidesActive = true;
             $ids = [$transfer->senderId, $transfer->receiverId];
             sort($ids, SORT_STRING);
@@ -42,6 +43,7 @@ final readonly class DeleteManualTransfer
                 throw ManualTransferFailureMapper::map($e, $expectedVersion, $transfer->version);
             }
             $this->repository->updateManual($removed);
+            $this->shares->replay($targets);
         });
     }
 }

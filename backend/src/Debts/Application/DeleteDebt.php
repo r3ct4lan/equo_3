@@ -30,7 +30,7 @@ final readonly class DeleteDebt
                 throw new ApplicationFailure(ApplicationFailureCode::Forbidden);
             }
             $active = [];
-            foreach (array_unique([$debt->createdById, $debt->payerId]) as $id) {
+            foreach ($debt->requiredActiveUsers() as $id) {
                 $account = $this->accounts->find($id, true);
                 $active[$id] = null !== $account && $account->isActive;
             }

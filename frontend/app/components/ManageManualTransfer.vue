@@ -13,6 +13,7 @@ const mode = ref<'idle' | 'edit' | 'delete'>('idle')
 const senderId = ref(props.transfer.sender.id)
 const amount = ref(moneyInput(props.transfer.amount, props.transfer.currency))
 const relatedShare = ref(props.transfer.relatedTransferId ?? '')
+const relatedDebt = ref(props.transfer.relatedDebtId ?? '')
 const relatedSelectorOpen = ref(false)
 const pending = ref(false)
 const blocked = ref(false)
@@ -30,9 +31,13 @@ const currency = computed(() => props.transfer.currency ?? 'EUR')
 const manualRate = ref(props.transfer.manualRate ?? null)
 const quote = ref<string | null>(null)
 const selectedShare = ref<TransferView | null>(null)
-const existingShare = computed(() => !!relatedShare.value && relatedShare.value === props.transfer.relatedTransferId)
-const target = computed(() => selectedShare.value?.currency ?? (existingShare.value ? props.transfer.shareCurrency : null) ?? props.transfer.rateCurrency ?? state.value.user?.currency ?? 'EUR')
-const available = computed(() => selectedShare.value?.remainingAmount ?? (existingShare.value && props.transfer.shareRemainingAmount != null ? props.transfer.availableBeforePayment ?? props.transfer.shareRemainingAmount + (props.transfer.creditedAmount ?? 0) : null))
+const existingLink = computed(() => !!relatedDebt.value || (!!relatedShare.value && relatedShare.value === props.transfer.relatedTransferId))
+const target = computed(() => selectedShare.value?.currency ?? (existingLink.value ? props.transfer.shareCurrency : null) ?? props.transfer.rateCurrency ?? state.value.user?.currency ?? 'EUR')
+const available = computed(() => {
+  if (!existingLink.value) return selectedShare.value?.remainingAmount
+  const { availableBeforePayment, shareRemainingAmount, creditedAmount } = props.transfer
+  return availableBeforePayment ?? (shareRemainingAmount == null ? null : shareRemainingAmount + (creditedAmount ?? 0))
+})
 const allocation = computed(() => {
   const paid = parseMinorUnits(amount.value, currency.value)
   return available.value != null && paid != null && quote.value ? settlementPreview(paid, available.value, currency.value, target.value, quote.value) : null
@@ -41,10 +46,13 @@ function selectShare(share: TransferView): void {
   selectedShare.value = share
   if ((share.currency ?? 'EUR') === currency.value) amount.value = moneyInput(share.remainingAmount ?? share.amount, currency.value)
 }
-watch(senderId, () => {
+function changeDirection(id: string) {
+  if (id === senderId.value) return
+  senderId.value = id
   relatedShare.value = ''
+  relatedDebt.value = ''
   selectedShare.value = null
-})
+}
 watch(relatedShare, (id) => {
   if (!id) selectedShare.value = null
 })
@@ -87,6 +95,7 @@ async function cancel(target: 'edit' | 'delete'): Promise<void> {
   senderId.value = props.transfer.sender.id
   amount.value = moneyInput(props.transfer.amount, props.transfer.currency)
   relatedShare.value = props.transfer.relatedTransferId ?? ''
+  relatedDebt.value = props.transfer.relatedDebtId ?? ''
   relatedSelectorOpen.value = false
   selectedShare.value = null
   manualRate.value = props.transfer.manualRate ?? null
@@ -100,7 +109,9 @@ async function save(): Promise<void> {
   if (!viewer || state.value.status !== 'authenticated' || pending.value || blocked.value || !validTransferEtag(props.etag)) return
   invalid.value = !updateBody.value
   if (!updateBody.value) return
-  const relation = relatedShare.value === (props.transfer.relatedTransferId ?? '') ? {} : { relatedTransferId: relatedShare.value || null }
+  const relation = relatedShare.value !== (props.transfer.relatedTransferId ?? '')
+    ? { relatedTransferId: relatedShare.value || null }
+    : relatedDebt.value !== (props.transfer.relatedDebtId ?? '') ? { relatedDebtId: null } : {}
   const rate = manualRate.value !== (props.transfer.manualRate ?? null) ? { manualRate: manualRate.value } : {}
   await command('PUT', { ...updateBody.value, ...relation, ...rate }, 200, viewer)
 }
@@ -150,6 +161,7 @@ function reset(): void {
   senderId.value = props.transfer.sender.id
   amount.value = moneyInput(props.transfer.amount, props.transfer.currency)
   relatedShare.value = props.transfer.relatedTransferId ?? ''
+  relatedDebt.value = props.transfer.relatedDebtId ?? ''
   relatedSelectorOpen.value = false
   selectedShare.value = null
   manualRate.value = props.transfer.manualRate ?? null
@@ -224,14 +236,25 @@ const { t } = useTranslation()
             <UiSelect
               id="edit-payment-direction"
               ref="directionInput"
-              v-model="senderId"
+              :model-value="senderId"
               :label="t('Who transferred money?')"
               :options="sides.map(side => ({ value: side.id, label: `${side.name} → ${sides.find(other => other.id !== side.id)?.name}` }))"
               :disabled="pending || blocked"
+              @change="changeDirection"
             />
           </UiField>
+          <UiField v-if="relatedDebt">
+            <UiText>{{ transfer.debtReference?.isAccessible ? transfer.debtReference.title : t('Related expense unavailable') }}</UiText>
+            <UiButton
+              variant="link"
+              :disabled="pending || blocked"
+              @click="relatedDebt = ''"
+            >
+              {{ t('Unlink expense') }}
+            </UiButton>
+          </UiField>
           <UiButton
-            v-if="!relatedSelectorOpen"
+            v-else-if="!relatedSelectorOpen"
             variant="link"
             @click="relatedSelectorOpen = true"
           >
@@ -248,11 +271,11 @@ const { t } = useTranslation()
             v-model="manualRate"
             :currency="currency"
             :target="target"
-            :saved-rate="existingShare && !transfer.manualRate ? transfer.settlementRate : null"
+            :saved-rate="existingLink && !transfer.manualRate ? transfer.settlementRate : null"
             @rate="quote = $event"
           />
           <UiText v-if="allocation">
-            {{ t('Remaining share') }} · {{ formatMoney(allocation.remaining, target, locale) }}.
+            {{ relatedDebt ? t('Still available to credit') : t('Remaining share') }} · {{ formatMoney(allocation.remaining, target, locale) }}.
             {{ t('Overpayment') }} · {{ formatMoney(allocation.excess, currency, locale) }}.
           </UiText>
           <UiField>

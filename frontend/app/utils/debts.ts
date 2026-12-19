@@ -66,7 +66,9 @@ export async function eligibleDebtUsers(auth: Pick<AuthSession, 'protectedReques
     try {
       const card = await auth.protectedRequest<DebtView>('/v1/debts/' + encodeURIComponent(debt.id))
       check()
-      if (!card.isDeleted) for (const participant of card.participants) users.set(participant.user.id, participant.user)
+      if (!card.isDeleted) {
+        for (const { user } of [...card.participants, ...(card.payers ?? [])]) users.set(user.id, user)
+      }
     }
     catch (failure) {
       if (toApiClientError(failure).code !== 'DEBT_NOT_AVAILABLE') throw failure

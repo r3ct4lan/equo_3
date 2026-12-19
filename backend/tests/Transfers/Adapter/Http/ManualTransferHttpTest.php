@@ -421,6 +421,185 @@ final class ManualTransferHttpTest extends WebTestCase
         $this->failure(422, 'VALIDATION_ERROR');
     }
 
+    /** @return array<string,mixed> */
+    private function sharedDinner(string $currency = 'EUR'): array
+    {
+        [$a, $v, $b] = $this->users;
+        $expense = [
+            'title' => 'Shared dinner',
+            'totalAmount' => 12000,
+            'currency' => $currency,
+            'participantIds' => [$a, $v, $b],
+            'payers' => [['userId' => $a, 'amount' => 7000], ['userId' => $b, 'amount' => 5000]],
+        ];
+        $this->request('POST', '/api/v1/debts', 0, $expense, Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+
+        return $this->body();
+    }
+
+    public function testMixedPaymentLinksReplayInOrderAndRestoreRemainingOnClearAndDelete(): void
+    {
+        $key = static fn (): string => Uuid::v4()->toRfc4122();
+        $expense = $this->sharedDinner('RSD');
+        $part = array_column($expense['obligations'], null, 'creditorId')[$this->users[0]];
+        $path = '/api/v1/connects/'.$this->connect().'/transfers';
+        $base = [...$this->command(), 'currency' => 'EUR', 'amount' => 20];
+        $first = [...$base, 'relatedDebtId' => strtoupper($expense['id']), 'manualRate' => '100'];
+        $retry = $key();
+        $this->request('POST', $path, 1, $first, $retry);
+        self::assertResponseStatusCodeSame(201);
+        $payment = $this->body();
+        $edit = '/api/v1/transfers/'.$payment['id'];
+        self::assertSame(3000, $payment['availableBeforePayment']);
+        self::assertSame(1000, $payment['shareRemainingAmount']);
+        self::assertSame(2000, $payment['creditedAmount']);
+        self::assertSame('RSD', $payment['shareCurrency']);
+        self::assertSame('100', $payment['settlementRate']);
+        self::assertNull($payment['relatedTransferId']);
+        self::assertSame($expense['id'], $payment['relatedDebtId']);
+        $this->request('POST', $path, 1, [...$first, 'relatedDebtId' => $expense['id']], $retry);
+        self::assertSame($payment['id'], $this->body()['id']);
+        $this->request('POST', $path, 1, $base, $retry);
+        $this->failure(409, 'IDEMPOTENCY_KEY_REUSED');
+
+        $this->request('POST', $path, 0, [...$base, 'relatedTransferId' => $part['transferId'], 'manualRate' => '100'], $key());
+        self::assertResponseStatusCodeSame(201);
+        $second = '/api/v1/transfers/'.$this->body()['id'];
+        self::assertSame(1000, $this->body()['availableBeforePayment']);
+        self::assertSame(1000, $this->body()['creditedAmount']);
+        self::assertSame(10, $this->body()['excessAmount']);
+
+        $this->request('PUT', $edit, 1, [...$base, 'amount' => 8], etag: '"1"');
+        self::assertResponseStatusCodeSame(200);
+        self::assertSame('100', $this->body()['settlementRate']);
+        self::assertSame(800, $this->body()['creditedAmount']);
+        self::assertSame(200, $this->body()['shareRemainingAmount']);
+        $this->request('GET', $second);
+        self::assertSame(2200, $this->body()['availableBeforePayment']);
+        self::assertSame(2000, $this->body()['creditedAmount']);
+        self::assertSame(0, $this->body()['excessAmount']);
+
+        $this->request('PUT', $edit, 1, [...$base, 'manualRate' => '125'], etag: '"2"');
+        self::assertSame(2500, $this->body()['creditedAmount']);
+        $this->request('GET', $second);
+        self::assertSame(500, $this->body()['creditedAmount']);
+        self::assertSame(15, $this->body()['excessAmount']);
+        $this->request('PUT', $edit, 1, [...$base, 'relatedDebtId' => null, 'manualRate' => null], etag: '"3"');
+        self::assertResponseStatusCodeSame(200);
+        self::assertNull($this->body()['settlementRate']);
+        $this->request('GET', $second);
+        self::assertSame(3000, $this->body()['availableBeforePayment']);
+        self::assertSame(1000, $this->body()['shareRemainingAmount']);
+
+        $this->request('PUT', $edit, 1, $first, etag: '"4"');
+        self::assertResponseStatusCodeSame(200);
+        self::assertSame(1000, $this->body()['creditedAmount']);
+        self::assertSame(10, $this->body()['excessAmount']);
+        $this->request('DELETE', $second, 0, etag: '"1"');
+        self::assertResponseStatusCodeSame(204);
+        $this->request('GET', $edit, 1);
+        self::assertSame(2000, $this->body()['creditedAmount']);
+        self::assertSame(0, $this->body()['excessAmount']);
+        $this->request('DELETE', '/api/v1/debts/'.$expense['id'], 0, etag: '"1"');
+        self::assertResponseStatusCodeSame(204);
+        $this->request('GET', $edit, 1);
+        self::assertSame(0, $this->body()['creditedAmount']);
+        self::assertNull($this->body()['availableBeforePayment']);
+        $this->request('GET', '/api/v1/connects/'.$this->connect(), 1);
+        self::assertSame(20, $this->body()['balanceAmount']);
+    }
+
+    public function testPaymentThresholdAccountsForDifferentCurrencyPrecisions(): void
+    {
+        $expense = $this->sharedDinner('JPY');
+        $base = [...$this->command(), 'currency' => 'KWD', 'manualRate' => '400', 'relatedDebtId' => $expense['id']];
+        $this->request('POST', '/api/v1/connects/'.$this->connect().'/transfers', 1, [...$base, 'amount' => 7501], Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        self::assertSame(3000, $this->body()['creditedAmount']);
+        self::assertSame(1, $this->body()['excessAmount']);
+        $this->request('PUT', '/api/v1/transfers/'.$this->body()['id'], 1, [...$base, 'amount' => 7499], etag: '"1"');
+        self::assertResponseStatusCodeSame(200);
+        self::assertSame(2999, $this->body()['creditedAmount']);
+        self::assertSame(0, $this->body()['excessAmount']);
+        self::assertSame(1, $this->body()['shareRemainingAmount']);
+    }
+
+    public function testReassigningPaymentReplaysBothExpensesAndRejectsInvalidTargetsAtomically(): void
+    {
+        $key = static fn (): string => Uuid::v4()->toRfc4122();
+        $first = $this->sharedDinner();
+        $second = $this->sharedDinner();
+        $part = array_column($first['obligations'], null, 'creditorId')[$this->users[0]];
+        $base = [...$this->command(), 'amount' => 3500];
+        $path = '/api/v1/connects/'.$this->connect().'/transfers';
+        foreach ([
+            ['relatedDebtId' => $key()],
+            ['relatedDebtId' => $first['id'], 'relatedTransferId' => $part['transferId']],
+            ['relatedDebtId' => $first['id'], 'receiverId' => $this->users[1], 'senderId' => $this->users[0]],
+        ] as $invalid) {
+            $this->request('POST', $path, 1, [...$base, ...$invalid], $key());
+            $this->failure(422, 'VALIDATION_ERROR');
+        }
+        $this->request('POST', $path, 3, [...$base, 'relatedDebtId' => $first['id']], $key());
+        $this->failure(404, 'RESOURCE_NOT_FOUND');
+        $this->request('POST', $path, 0, [...$base, 'relatedDebtId' => $first['id']], $key());
+        self::assertResponseStatusCodeSame(201);
+        $edit = '/api/v1/transfers/'.$this->body()['id'];
+        self::assertSame(500, $this->body()['excessAmount']);
+        $this->request('PUT', $edit, 0, [...$base, 'relatedDebtId' => $second['id']], etag: '"1"');
+        self::assertResponseStatusCodeSame(200);
+        self::assertSame(3000, $this->body()['creditedAmount']);
+        self::assertSame($second['id'], $this->body()['debtReference']['id']);
+        $this->request('GET', '/api/v1/transfers/'.$part['transferId']);
+        self::assertSame(3000, $this->body()['remainingAmount']);
+        $this->request('PUT', $edit, 0, [...$base, 'relatedDebtId' => $key()], etag: '"2"');
+        $this->failure(422, 'VALIDATION_ERROR');
+        $this->request('GET', $edit);
+        self::assertSame(2, $this->body()['version']);
+        self::assertSame($second['id'], $this->body()['relatedDebtId']);
+        $this->request('PUT', $edit, 0, [...$base, 'relatedTransferId' => $part['transferId']], etag: '"2"');
+        self::assertResponseStatusCodeSame(200);
+        self::assertSame($part['transferId'], $this->body()['relatedTransferId']);
+        self::assertNull($this->body()['relatedDebtId'] ?? null);
+        $this->request('GET', '/api/v1/transfers/'.$part['transferId']);
+        self::assertSame(0, $this->body()['remainingAmount']);
+        $this->request('GET', '/api/v1/debts/'.$second['id']);
+        self::assertSame(4000, array_sum(array_column($this->body()['obligations'], 'remainingAmount')));
+    }
+
+    public function testFormerPayeeKeepsOnlyThePaymentAfterAReplacement(): void
+    {
+        [$a, $v, $b] = $this->users;
+        $key = static fn (): string => Uuid::v4()->toRfc4122();
+        $expense = ['title' => 'Private tickets', 'participantIds' => [$v], 'payers' => [['userId' => $a, 'amount' => 6000], ['userId' => $b, 'amount' => 3000]], 'totalAmount' => 9000];
+        $this->request('POST', '/api/v1/debts', 0, $expense, $key());
+        self::assertResponseStatusCodeSame(201);
+        $id = $this->body()['id'];
+        $this->request('GET', '/api/v1/debts/'.$id, 1);
+        $path = '/api/v1/connects/'.$this->body()['payers'][1]['connectId'];
+        $body = ['senderId' => $v, 'receiverId' => $b, 'amount' => 3000, 'relatedDebtId' => $id];
+        $this->request('POST', $path.'/transfers', 2, $body, $key());
+        self::assertResponseStatusCodeSame(201);
+        $payment = '/api/v1/transfers/'.$this->body()['id'];
+        $expense['payers'] = [['userId' => $a, 'amount' => 9000]];
+        $this->request('PUT', '/api/v1/debts/'.$id, 0, $expense, etag: '"1"');
+        self::assertResponseIsSuccessful();
+        $this->request('GET', $payment, 2);
+        self::assertSame(['id' => $id, 'isAccessible' => false], $this->body()['debtReference']);
+        self::assertSame(0, $this->body()['creditedAmount']);
+        self::assertSame(3000, $this->body()['excessAmount']);
+        $this->request('GET', $path, 2);
+        self::assertSame(-3000, $this->body()['balanceAmount']);
+        $this->request('POST', $path.'/transfers', 2, $body, $key());
+        $this->failure(422, 'VALIDATION_ERROR');
+        $this->request('PUT', $payment, 2, [...$body, 'amount' => 3500], etag: '"1"');
+        self::assertResponseIsSuccessful();
+        self::assertSame(3500, $this->body()['excessAmount']);
+        $this->request('GET', '/api/v1/debts/'.$id, 2);
+        $this->failure(404, 'DEBT_NOT_AVAILABLE');
+    }
+
     public function testRelatedShareSupportsHistoricalRetentionAndClear(): void
     {
         $debtBody = ['title' => 'Shared dinner', 'description' => null, 'totalAmount' => 1000, 'payerId' => $this->users[0], 'participantIds' => [$this->users[1]], 'includePayerInSplit' => false];
@@ -474,13 +653,27 @@ final class ManualTransferHttpTest extends WebTestCase
         $this->request('POST', '/api/v1/connects/'.$this->connect().'/transfers', 0, [...$this->command(), 'relatedTransferId' => $share], Uuid::v4()->toRfc4122());
         self::assertResponseStatusCodeSame(201);
         $manualId = $this->body()['id'];
+        self::assertSame(500, $this->body()['creditedAmount']);
+        self::assertSame(200, $this->body()['excessAmount']);
         $this->request('PUT', '/api/v1/debts/'.$debt['id'], 0, ['title' => $debtBody['title'], 'description' => null, 'totalAmount' => 1000, 'participantIds' => [$this->users[2]], 'includePayerInSplit' => false], etag: '"1"');
         self::assertResponseStatusCodeSame(200);
         $this->request('GET', '/api/v1/transfers/'.$manualId, 1);
         self::assertSame($share, $this->body()['relatedTransferId']);
+        self::assertSame(0, $this->body()['creditedAmount']);
+        self::assertNull($this->body()['excessAmount']);
         self::assertStringNotContainsString('Private expense title', json_encode($this->body(), JSON_THROW_ON_ERROR));
         $this->request('GET', '/api/v1/transfers/'.$share, 1);
         self::assertSame(['id' => $debt['id'], 'isAccessible' => false], $this->body()['debtReference']);
+        $this->request('GET', '/api/v1/connects/'.$this->connect(), 1);
+        self::assertSame(700, $this->body()['balanceAmount']);
+
+        unset($debtBody['payerId']);
+        $this->request('PUT', '/api/v1/debts/'.$debt['id'], 0, $debtBody, etag: '"2"');
+        self::assertResponseIsSuccessful();
+        $this->request('GET', '/api/v1/transfers/'.$manualId, 1);
+        self::assertSame($share, $this->body()['relatedTransferId']);
+        self::assertSame(500, $this->body()['creditedAmount']);
+        self::assertSame(200, $this->body()['excessAmount']);
     }
 
     public function testChangingRelatedShareIsVersionedAndInvalidReplacementDoesNotChangeTransfer(): void

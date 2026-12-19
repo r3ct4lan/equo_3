@@ -14,14 +14,15 @@ final readonly class CreateManualTransferCommand
     public string $receiverId;
     public string $idempotencyKey;
 
-    public function __construct(string $connectId, string $senderId, string $receiverId, public int $amount, string $idempotencyKey, public ?string $relatedTransferId = null, public ?string $currency = null, public ?string $manualRate = null)
+    public function __construct(string $connectId, string $senderId, string $receiverId, public int $amount, string $idempotencyKey, public ?string $relatedTransferId = null, public ?string $currency = null, public ?string $manualRate = null, public ?string $relatedDebtId = null)
     {
         foreach ([$connectId, $senderId, $receiverId, $idempotencyKey] as $id) {
             if (!self::isUuid($id)) {
                 throw new ApplicationFailure(ApplicationFailureCode::ValidationError);
             }
         }
-        if ($amount < 1 || $amount > 2147483647 || strtolower($senderId) === strtolower($receiverId) || (null !== $relatedTransferId && !self::isUuid($relatedTransferId))) {
+        if ($amount < 1 || $amount > 2147483647 || strtolower($senderId) === strtolower($receiverId) || (null !== $relatedTransferId && !self::isUuid($relatedTransferId))
+            || (null !== $relatedDebtId && (null !== $relatedTransferId || !self::isUuid($relatedDebtId)))) {
             throw new ApplicationFailure(ApplicationFailureCode::ValidationError);
         }
         $this->connectId = strtolower($connectId);
@@ -42,6 +43,9 @@ final readonly class CreateManualTransferCommand
             $data['relatedTransferId'] = strtolower($this->relatedTransferId);
         }
 
+        if (null !== $this->relatedDebtId) {
+            $data['relatedDebtId'] = strtolower($this->relatedDebtId);
+        }
         if (null !== $this->currency) {
             $data['currency'] = $this->currency;
         }

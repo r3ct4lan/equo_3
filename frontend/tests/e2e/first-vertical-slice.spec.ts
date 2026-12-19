@@ -165,6 +165,8 @@ async function createActiveUser(request: APIRequestContext, email = uniqueEmail(
 
 async function registerInactiveUser(request: APIRequestContext, email = uniqueEmail('inactive'), name = 'Inactive E2E User'): Promise<string> {
   const response = await request.post(`${baseUrl}/api/v1/auth/register`, {
+    // On ECONNRESET, replay the same idempotent request. HTTP errors still fail the status assertion.
+    maxRetries: 2,
     headers: {
       'Content-Type': 'application/json',
       'Idempotency-Key': randomUUID(),
@@ -3451,36 +3453,40 @@ test('reallocating a dinar receipt preserves the euro repayment and updates its 
 test('percentage expense restores saved inputs and revokes access after removal', async ({ page, browser, request }) => {
   const author = await login(page, await createActiveUser(request))
   const authorId = await profileId(request, author)
-  const emails = await Promise.all([createActiveUser(request), createActiveUser(request)])
-  const members = await Promise.all(emails.map(email => loginViaApi(request, email)))
-  const ids = await Promise.all(members.map(member => profileId(request, member)))
-  for (const member of members) await connectForTelegramScenario(request, author, member)
-  await page.goto('/debts/new')
-  await waitForNuxtHydration(page)
-  await page.getByLabel('Title', { exact: true }).fill('Percentage expense')
-  await page.getByLabel('Amount', { exact: true }).fill('80')
-  const people = page.locator('.people-picker').first()
-  for (const id of ids) await setPerson(people, id, true)
-  await selectOption(page.getByRole('combobox', { name: 'Split method', exact: true }), 'percent')
-  const input = (id: string) => page.getByTestId('split-value-' + id)
-  await input(authorId).fill('50')
-  await input(ids[0]!).fill('30')
-  await expect(input(ids[1]!)).toHaveValue('20')
-  await page.getByRole('button', { name: 'Create expense', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Percentage expense' })).toBeVisible()
-  const detail = page.url()
   const viewer = await browser.newPage()
   const removed = await browser.newPage()
   try {
-    await login(viewer, emails[0]!)
-    await login(removed, emails[1]!)
+    const addMember = async (member: Page, role: string) => {
+      const email = await createActiveUser(request, uniqueEmail(role))
+      const access = await login(member, email)
+      const id = await profileId(member.request, access)
+      await connectForTelegramScenario(request, author, access)
+      return id
+    }
+    const viewerId = await addMember(viewer, 'viewer')
+    const removedId = await addMember(removed, 'removed')
+    expect(new Set([authorId, viewerId, removedId]).size).toBe(3)
+    await page.goto('/debts/new')
+    await waitForNuxtHydration(page)
+    await page.getByLabel('Title', { exact: true }).fill('Percentage expense')
+    await page.getByLabel('Amount', { exact: true }).fill('80')
+    const people = page.locator('.people-picker').first()
+    for (const id of [viewerId, removedId]) await setPerson(people, id, true)
+    await selectOption(page.getByRole('combobox', { name: 'Split method', exact: true }), 'percent')
+    const input = (id: string) => page.getByTestId('split-value-' + id)
+    await input(authorId).fill('50')
+    await input(viewerId).fill('30')
+    await expect(input(removedId)).toHaveValue('20')
+    await page.getByRole('button', { name: 'Create expense', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Percentage expense' })).toBeVisible()
+    const detail = page.url()
     await viewer.goto(detail)
     await expect(viewer.getByText('€24.00', { exact: true }).first()).toBeVisible()
     await removed.goto(detail)
     await expect(removed.getByRole('heading', { name: 'Percentage expense' })).toBeVisible()
     await page.getByRole('link', { name: 'Edit expense', exact: true }).click()
-    await expect(input(ids[1]!)).toHaveValue('20')
-    await setPerson(page.locator('.people-picker').first(), ids[1]!, false)
+    await expect(input(removedId)).toHaveValue('20')
+    await setPerson(page.locator('.people-picker').first(), removedId, false)
     await input(authorId).fill('70')
     await page.getByRole('button', { name: 'Save changes', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Percentage expense' })).toBeVisible()
@@ -3537,4 +3543,72 @@ test('Mini App saves a different split for each receipt line and restores it on 
   await expect(page.getByRole('heading', { name: 'Pizza and water' })).toBeVisible()
   await page.reload()
   await expect(page.getByText('€8.00', { exact: true }).first()).toBeVisible()
+})
+
+test('Mini App records two contributions and a web debtor repays the other creditor', async ({ page, request, browser }) => {
+  test.setTimeout(150_000)
+  const telegramId = 800000000 + Math.floor(Math.random() * 10000000)
+  const a = await openTelegramMiniApp(page, telegramId, 'Group author')
+  const author = await telegramAccess(request, telegramId, 'Group author')
+  const members = []
+  for (let index = 0; index < 3; ++index) {
+    const email = await createActiveUser(request)
+    const access = await loginViaApi(request, email)
+    await connectForTelegramScenario(request, author, access)
+    members.push({ email, id: await profileId(request, access) })
+  }
+  const b = members[0]!.id
+  const v = members[1]!.id
+  const g = members[2]!.id
+  await page.goto('/debts/new')
+  await waitForNuxtHydration(page)
+  await page.getByLabel('Title', { exact: true }).fill('Four friends')
+  await page.getByLabel('Amount', { exact: true }).fill('80')
+  for (const person of members) await setPerson(page.getByTestId('expense-people'), person.id, true)
+  await page.getByTestId('edit-payers').click()
+  const picker = page.getByTestId('expense-payers').locator('.people-picker')
+  await setPerson(picker, b, true)
+  await page.getByTestId('contribution-' + a).fill('40')
+  await expect(page.getByTestId('contribution-' + b)).toHaveAttribute('placeholder', '40.00')
+  const saved = page.waitForResponse(r => r.url().endsWith('/api/v1/debts') && r.request().method() === 'POST')
+  await page.getByRole('button', { name: 'Create expense', exact: true }).click()
+  expect((await saved).status()).toBe(201)
+  const details = page.getByTestId('expense-obligations')
+  await expect(details.getByText('€20.00', { exact: true })).toHaveCount(2)
+  const url = page.url()
+  const id = new URL(url).pathname.split('/').at(-1)!
+  const read = async () => {
+    const response = await request.get(baseUrl + '/api/v1/debts/' + id, { headers: { Authorization: 'Bearer ' + author } })
+    expect(response.status()).toBe(200)
+    return (await response.json() as { obligations: { debtorId: string, creditorId: string, remainingAmount: number }[] }).obligations
+  }
+  const original = (await read()).find(row => row.debtorId === v)!.creditorId
+  const actual = original === a ? b : a
+  await page.getByRole('link', { name: 'Edit expense', exact: true }).click()
+  await expect(page.getByTestId('contribution-' + b)).toHaveValue('40.00')
+  const viewer = await browser.newPage()
+  try {
+    await login(viewer, members[1]!.email)
+    await viewer.goto(url)
+    const trigger = viewer.getByTestId('expense-obligations').getByRole('button', { name: 'Pay', exact: true })
+    await trigger.click()
+    const dialog = viewer.getByRole('dialog', { name: 'Record a payment' })
+    const switched = viewer.waitForResponse(r => /\/api\/v1\/connects\/[0-9a-f-]+$/u.test(r.url()) && r.request().method() === 'GET')
+    await selectOption(dialog.getByRole('combobox', { name: 'Who received the money?' }), actual)
+    expect((await switched).status()).toBe(200)
+    await expect(dialog.getByRole('textbox', { name: 'Payment amount in EUR' })).toHaveValue('20.00')
+    const paid = viewer.waitForResponse(r => r.url().endsWith('/transfers') && r.request().method() === 'POST')
+    await dialog.getByRole('button', { name: 'Record payment', exact: true }).click()
+    const result = await paid
+    expect(result.status()).toBe(201)
+    expect(result.request().postDataJSON()).toMatchObject({ senderId: v, receiverId: actual, amount: 2000, relatedDebtId: id })
+    await expect(viewer.getByText('Payment recorded.', { exact: true })).toBeVisible()
+    await viewer.reload()
+    await expect(viewer.getByTestId('expense-obligations')).toBeVisible()
+    await expect(trigger).toHaveCount(0)
+    expect((await read()).filter(row => row.remainingAmount)).toMatchObject([{ debtorId: g, creditorId: original, remainingAmount: 2000 }])
+  }
+  finally {
+    await viewer.close()
+  }
 })

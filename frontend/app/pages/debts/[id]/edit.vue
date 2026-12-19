@@ -48,7 +48,7 @@ const { t } = useTranslation()
     <AppErrorState
       v-if="debt && !canEdit"
       :title="t('Editing unavailable')"
-      :message="t('Only the author can edit an active expense when the author and payer are active.')"
+      :message="t('This expense can no longer be edited. Reload it to check its current state.')"
     />
     <AppErrorState
       v-if="debt && canEdit && !validDebtEtag(etag)"

@@ -12,18 +12,28 @@ final readonly class CreateDebtCommand
 {
     public string $title;
     public string $payerId;
+    /** @var array<string,int>|null */
+    public ?array $payers;
     /** @var list<string> */ public array $participantIds;
     public string $idempotencyKey;
     /** @var array{method:string,values:array<string,int>}|null */
     public ?array $split;
 
-    /** @param list<string> $participantIds
+    /** @param array<array-key,string> $participantIds
      * @param array<string,mixed>|null $split
      * @param array<string,mixed>|null $receipt
+     * @param array<mixed>|null        $payers
      */
-    public function __construct(string $title, public ?string $description, public int $totalAmount, string $payerId, array $participantIds, public bool $includePayerInSplit, string $idempotencyKey, public ?string $currency = null, public ?string $manualRate = null, public ?array $receipt = null, ?array $split = null)
+    public function __construct(string $title, public ?string $description, public int $totalAmount, string $payerId, array $participantIds, public bool $includePayerInSplit, string $idempotencyKey, public ?string $currency = null, public ?string $manualRate = null, public ?array $receipt = null, ?array $split = null, ?array $payers = null)
     {
-        if ((null !== $receipt && (null === $currency || null !== $split)) || '' === trim($title) || $totalAmount < 1 || $totalAmount > Money::MAX_MINOR_UNITS || !self::isUuid($payerId) || !self::isUuid($idempotencyKey) || [] === $participantIds) {
+        if (null !== $payers && ('' !== $payerId || $includePayerInSplit)) {
+            throw new ApplicationFailure(ApplicationFailureCode::ValidationError);
+        }
+        $this->payers = null === $payers ? null : PayerInput::normalize($payers, $totalAmount);
+        if (null !== $this->payers) {
+            $payerId = array_key_first($this->payers);
+        }
+        if ((null !== $receipt && (null === $currency || null !== $split)) || '' === trim($title) || $totalAmount < 1 || $totalAmount > Money::MAX_MINOR_UNITS || !self::isUuid($payerId) || !self::isUuid($idempotencyKey) || [] === $participantIds || !array_is_list($participantIds)) {
             throw new ApplicationFailure(ApplicationFailureCode::ValidationError);
         }
         foreach ($participantIds as $id) {
@@ -33,7 +43,7 @@ final readonly class CreateDebtCommand
         }
         $ids = array_map(strtolower(...), $participantIds);
         $payerId = strtolower($payerId);
-        if (count(array_unique($ids)) !== count($ids) || in_array($payerId, $ids, true)) {
+        if (count(array_unique($ids)) !== count($ids) || (null === $this->payers && in_array($payerId, $ids, true))) {
             throw new ApplicationFailure(ApplicationFailureCode::InvalidParticipant);
         }
         sort($ids, SORT_STRING);
@@ -53,6 +63,9 @@ final readonly class CreateDebtCommand
     {
         $data = ['title' => $this->title, 'description' => $this->description, 'totalAmount' => $this->totalAmount, 'payerId' => $this->payerId, 'participantIds' => $this->participantIds, 'includePayerInSplit' => $this->includePayerInSplit];
 
+        if (null !== $this->payers) {
+            $data['payers'] = $this->payers;
+        }
         if (null !== $this->currency) {
             $data['currency'] = $this->currency;
         }

@@ -12,6 +12,7 @@ final readonly class UpdateDebtRequest
     /** @param list<string>|null $participantIds
      * @param array<string,mixed>|null $split
      * @param array<string,mixed>|null $receipt
+     * @param array<mixed>|null        $payers
      */
     public function __construct(
         #[Assert\NotBlank(normalizer: 'trim')]
@@ -25,7 +26,6 @@ final readonly class UpdateDebtRequest
         #[Assert\Count(min: 1)]
         #[Assert\All([new Assert\Type('string'), new Assert\Uuid()])]
         public ?array $participantIds = null,
-        #[Assert\NotNull]
         #[Assert\Type('bool')]
         public mixed $includePayerInSplit = null,
         #[Assert\Regex('/^[A-Z]{3}$/D')]
@@ -34,6 +34,7 @@ final readonly class UpdateDebtRequest
         public ?string $manualRate = null,
         public ?array $receipt = null,
         public ?array $split = null,
+        public ?array $payers = null,
     ) {
     }
 }

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { RiPencilLine } from '@remixicon/vue'
 import { formatDateTime, formatPeople } from '~/utils/locale'
-import type { DebtView } from '~/types/finance'
+import type { DebtView, TransferView } from '~/types/finance'
 import { formatMoney } from '~/utils/money'
 import { validDebtEtag } from '~/utils/debt-update'
+import { expensePayments } from '~/utils/expense-payments'
 
 const { locale } = useLocale()
 
@@ -14,17 +15,20 @@ const { state } = useCurrentUser()
 const { item: debt, etag, pending, error, load } = useFinancialDetail<DebtView>(() => '/v1/debts/' + encodeURIComponent(String(route.params.id)))
 
 const { t } = useTranslation()
-const paymentRecorded = ref(false)
+const paymentRecorded = ref<TransferView | null>(null)
+const paymentOptions = computed(() => debt.value ? expensePayments(debt.value, state.value.user?.id ?? '') : [])
+const names = computed(() => new Map([...(debt.value?.participants ?? []), ...(debt.value?.payers ?? [])].map(row => [row.user.id, row.user.name])))
 
 watch(() => [route.params.id, state.value.user?.id], () => {
-  paymentRecorded.value = false
+  paymentRecorded.value = null
 })
 
-async function refreshAfterPayment(): Promise<void> {
-  paymentRecorded.value = true
+async function refreshAfterPayment(payment: TransferView): Promise<void> {
+  paymentRecorded.value = payment
   await load()
   await nextTick()
-  document.getElementById('expense-participants')?.focus()
+  const target = document.getElementById('expense-obligations') ?? document.getElementById('expense-participants')
+  target?.focus()
 }
 const receiptRemainder = computed(() => {
   const receipt = debt.value?.receipt
@@ -93,6 +97,12 @@ const receiptRemainder = computed(() => {
     >
       {{ t('Payment recorded.') }}
     </UiText>
+    <UiLink
+      v-if="paymentRecorded?.relatedDebtId"
+      :to="'/transfers/' + paymentRecorded.id"
+    >
+      {{ t('View payment') }}
+    </UiLink>
     <AppLoadingState
       v-if="pending || state.status === 'unknown'"
       :message="t('Loading expense…')"
@@ -133,7 +143,18 @@ const receiptRemainder = computed(() => {
         <UiDescriptionList class="expense-detail__metadata sm:grid-cols-3">
           <div>
             <dt>{{ t('Paid by') }}</dt>
-            <dd>{{ debt.payer.name }}{{ debt.payer.isActive ? '' : t(' (inactive)') }}</dd>
+            <dd v-if="debt.payers">
+              <div
+                v-for="payer in debt.payers"
+                :key="payer.user.id"
+                class="wrap-anywhere"
+              >
+                {{ payer.user.name }}{{ payer.user.isActive ? '' : t(' (inactive)') }} · {{ formatMoney(payer.amount, debt.currency, locale) }}
+              </div>
+            </dd>
+            <dd v-else>
+              {{ debt.payer.name }}{{ debt.payer.isActive ? '' : t(' (inactive)') }}
+            </dd>
           </div>
           <div>
             <dt>{{ t('Recorded by') }}</dt>
@@ -144,6 +165,68 @@ const receiptRemainder = computed(() => {
             <dd>{{ formatPeople(debt.participantCount, locale) }} · {{ debt.shareAmount === null ? t('Different share amounts') : formatMoney(debt.shareAmount, debt.currency, locale) + ' ' + t('each') }}</dd>
           </div>
         </UiDescriptionList>
+        <section
+          v-if="debt.obligations && !debt.isDeleted"
+          data-testid="expense-obligations"
+          aria-labelledby="expense-obligations"
+        >
+          <UiText
+            id="expense-obligations"
+            variant="heading3"
+            as="h2"
+            class="expense-detail__participants-title"
+            tabindex="-1"
+          >
+            {{ t('Who owes whom') }}
+          </UiText>
+          <ul
+            v-if="debt.obligations.length"
+            class="expense-detail__list"
+            role="list"
+          >
+            <li
+              v-for="row in debt.obligations"
+              :key="row.debtorId + ':' + row.creditorId"
+              class="expense-detail__row"
+            >
+              <div class="expense-detail__line expense-detail__participant-line wrap-anywhere">
+                <div class="expense-detail__name">
+                  {{ names.get(row.debtorId) }} → {{ names.get(row.creditorId) }}
+                </div>
+                <strong class="expense-detail__money">
+                  <UiLink
+                    v-if="row.transferId"
+                    :to="'/transfers/' + row.transferId"
+                    :aria-label="names.get(row.debtorId) + ' → ' + names.get(row.creditorId) + ' · ' + formatMoney(row.remainingAmount, debt.currency, locale)"
+                  >
+                    {{ formatMoney(row.remainingAmount, debt.currency, locale) }}
+                  </UiLink>
+                  <template v-else>
+                    {{ formatMoney(row.remainingAmount, debt.currency, locale) }}
+                  </template>
+                </strong>
+              </div>
+              <UiText
+                v-if="row.remainingAmount !== row.amount"
+                variant="caption"
+                class="expense-detail__support"
+              >
+                {{ t('Credited') }} · {{ formatMoney(row.amount - row.remainingAmount, debt.currency, locale) }}
+              </UiText>
+            </li>
+          </ul>
+          <UiText v-if="!debt.obligations.some(row => row.remainingAmount)">
+            {{ t('This expense is settled.') }}
+          </UiText>
+          <DebtSharePayment
+            v-if="paymentOptions.length"
+            class="expense-detail__notes"
+            :options="paymentOptions"
+            :debt-id="debt.id"
+            @created="refreshAfterPayment"
+            @reload="load"
+          />
+        </section>
         <section aria-labelledby="expense-participants">
           <UiText
             id="expense-participants"
@@ -198,7 +281,7 @@ const receiptRemainder = computed(() => {
                     </li>
                   </ul>
                   <UiText
-                    v-if="participant.remainingAmount != null && participant.remainingAmount !== participant.shareAmount && !debt.isDeleted"
+                    v-if="!debt.obligations && participant.remainingAmount != null && participant.remainingAmount !== participant.shareAmount && !debt.isDeleted"
                     variant="caption"
                     class="expense-detail__support"
                   >
@@ -207,7 +290,7 @@ const receiptRemainder = computed(() => {
                 </div>
                 <div class="expense-detail__participant-amount">
                   <DebtSharePayment
-                    v-if="!debt.isDeleted && debt.payer.isActive && !participant.isPayer && participant.user.id === state.user?.id && (participant.remainingAmount ?? 0) > 0 && participant.transferId"
+                    v-if="!debt.obligations && !debt.isDeleted && debt.payer.isActive && !participant.isPayer && participant.user.id === state.user?.id && (participant.remainingAmount ?? 0) > 0 && participant.transferId"
                     :key="participant.transferId"
                     :share-id="participant.transferId"
                     :debt-id="debt.id"
@@ -230,7 +313,7 @@ const receiptRemainder = computed(() => {
           </ul>
           <div class="expense-detail__notes">
             <UiText
-              v-if="!debt.includePayerInSplit"
+              v-if="!debt.payers && !debt.includePayerInSplit"
               variant="help"
               class="expense-detail__support"
             >

@@ -6,6 +6,7 @@ namespace App\Tests\Integration\Persistence;
 
 use App\Debts\Adapter\Persistence\Doctrine\Record\DebtParticipantRecord;
 use App\Debts\Adapter\Persistence\Doctrine\Record\DebtRecord;
+use App\IdentityAccess\Adapter\Persistence\Doctrine\DoctrineAccountMergeSnapshot;
 use App\Transfers\Adapter\Persistence\Doctrine\Record\TransferRecord;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
@@ -55,6 +56,24 @@ final class FinancialSchemaTest extends KernelTestCase
     private function transferRow(): array
     {
         return ['id' => self::T, 'connect_id' => self::C, 'sender_id' => self::A, 'receiver_id' => self::B, 'amount' => 1001, 'type' => 'DEBT_SHARE', 'created_by_id' => null, 'created_at' => '2026-10-11 12:00:00+00', 'debt_id' => self::D, 'debt_participant_id' => self::P, 'related_transfer_id' => null];
+    }
+
+    public function testThirdPartyContributionPreventsInternalMergeAndInvalidatesReview(): void
+    {
+        $preview = new DoctrineAccountMergeSnapshot($this->db);
+        $internal = $preview->snapshot(self::A, self::B);
+        self::assertNotNull($internal);
+        self::assertSame([self::D], array_column($internal->expenses, 'id'));
+        $third = '00000000-0000-4000-8000-000000000087';
+        $this->db->insert('app_user', ['id' => $third, 'name' => 'Third', 'email' => $third.'@example.test', 'password_hash' => 'test-only', 'is_active' => 1, 'created_at' => '2026-10-11 12:00:00+00']);
+        $this->db->insert('debt_payers', ['debt_id' => self::D, 'user_id' => self::A, 'amount' => 501, 'position' => 0]);
+        $this->db->insert('debt_payers', ['debt_id' => self::D, 'user_id' => $third, 'amount' => 500, 'position' => 1]);
+        $before = $preview->snapshot(self::A, self::B);
+        self::assertNotNull($before);
+        self::assertSame([], $before->expenses);
+        $this->db->update('debt_payers', ['amount' => 500], ['debt_id' => self::D, 'user_id' => self::A]);
+        $this->db->update('debt_payers', ['amount' => 501], ['debt_id' => self::D, 'user_id' => $third]);
+        self::assertNotSame($before->financeVersion, $preview->snapshot(self::A, self::B)?->financeVersion);
     }
 
     public function testRecordsRoundTripWithoutCrossModuleAssociations(): void

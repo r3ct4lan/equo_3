@@ -37,9 +37,11 @@ class DebtRecord
     ) {
     }
 
-    /** @param list<DebtParticipant> $participants */
-    public function toDomain(array $participants): Debt
+    /** @param list<DebtParticipant> $participants
+     * @param array<string,int>|null $payers
+     */
+    public function toDomain(array $participants, ?array $payers = null): Debt
     {
-        return new Debt($this->id, $this->title, $this->description, new Money($this->totalAmount, $this->currency, $this->manualRate, $this->rateCurrency), $this->payerId, $this->createdById, $this->createdAt, $participants, $this->isDeleted, $this->version, $this->split);
+        return new Debt($this->id, $this->title, $this->description, new Money($this->totalAmount, $this->currency, $this->manualRate, $this->rateCurrency), $this->payerId, $this->createdById, $this->createdAt, $participants, $this->isDeleted, $this->version, $this->split, $payers);
     }
 }

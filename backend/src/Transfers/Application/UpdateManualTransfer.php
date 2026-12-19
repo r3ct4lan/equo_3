@@ -15,7 +15,7 @@ use App\Transfers\Domain\ManualTransferRejected;
 
 final readonly class UpdateManualTransfer
 {
-    public function __construct(private TransferRepositoryPort $repository, private TransferRuntimePort $runtime, private AccountAccess $accounts, private ConnectAccess $connects, private TransferQueries $queries, private ExchangeMarket $market)
+    public function __construct(private TransferRepositoryPort $repository, private TransferRuntimePort $runtime, private AccountAccess $accounts, private ConnectAccess $connects, private TransferQueries $queries, private ExchangeMarket $market, private ShareService $shares)
     {
     }
 
@@ -27,6 +27,9 @@ final readonly class UpdateManualTransfer
             if (null === $transfer || !$this->connects->isSide($transfer->connectId, $actorId)) {
                 throw new ApplicationFailure(ApplicationFailureCode::TransferNotAvailable);
             }
+            $relatedId = null === $command->relatedTransferId ? null : strtolower($command->relatedTransferId);
+            $relatedDebt = null === $command->relatedDebtId ? null : strtolower($command->relatedDebtId);
+            $targets = $this->shares->lockTargets($transfer, $relatedId, $relatedDebt);
             $sidesActive = true;
             $ids = [$transfer->senderId, $transfer->receiverId];
             sort($ids, SORT_STRING);
@@ -40,33 +43,30 @@ final readonly class UpdateManualTransfer
             }
             try {
                 $transfer->assertManualChangeAllowed($actorId, $command->expectedVersion, $sidesActive);
-                $relatedId = null === $command->relatedTransferId ? null : strtolower($command->relatedTransferId);
                 $targetId = $command->relatedSpecified ? $relatedId : $transfer->relatedTransferId;
-                $target = null === $targetId ? null : $this->repository->find($targetId, true);
+                $debtId = $command->relatedSpecified ? $relatedDebt : $transfer->relatedDebtId;
                 if (null !== $command->currency && $transfer->currency !== $command->currency) {
                     throw new ApplicationFailure(ApplicationFailureCode::ValidationError);
                 }
-                $relinked = $targetId !== $transfer->relatedTransferId;
-                if (null !== $targetId && (null === $target || 'DEBT_SHARE' !== $target->type || $target->connectId !== $transfer->connectId
-                    || ($relinked && $target->isDeleted) || (!$target->isDeleted && ($target->senderId !== $command->receiverId || $target->receiverId !== $command->senderId)))) {
-                    throw new ApplicationFailure(ApplicationFailureCode::ValidationError);
-                }
+                $relinked = $targetId !== $transfer->relatedTransferId || $debtId !== $transfer->relatedDebtId;
+                $linkedCurrency = $this->shares->targetCurrency($targets, $transfer, $targetId, $debtId, $transfer->connectId, $command->senderId, $command->receiverId);
                 $profileCurrency = $this->accounts->find($actorId)->currency ?? 'EUR';
-                $targetCurrency = $target->currency ?? ($relinked ? $profileCurrency : ($transfer->rateCurrency ?? $profileCurrency));
+                $targetCurrency = $linkedCurrency ?? ($relinked ? $profileCurrency : ($transfer->rateCurrency ?? $profileCurrency));
                 $manualRate = $command->rateSpecified ? $command->manualRate : ($targetCurrency === $transfer->rateCurrency ? $transfer->manualRate : null);
                 $this->market->validateManualRate($transfer->currency, $targetCurrency, $manualRate);
                 $settlementRate = $transfer->settlementRate;
-                if (null === $target) {
+                if (null === $linkedCurrency) {
                     $settlementRate = null;
                 } elseif ($relinked || $manualRate !== $transfer->manualRate) {
                     $settlementRate = $manualRate ?? $this->market->quote($transfer->currency, $targetCurrency);
                 }
-                $next = $transfer->reviseManual($command->senderId, $command->receiverId, $command->amount, $actorId, $command->expectedVersion, $sidesActive, $command->relatedSpecified, $relatedId, $manualRate, null === $manualRate ? null : $targetCurrency, true, $settlementRate);
+                $next = $transfer->reviseManual($command->senderId, $command->receiverId, $command->amount, $actorId, $command->expectedVersion, $sidesActive, $command->relatedSpecified, $relatedId, $manualRate, null === $manualRate ? null : $targetCurrency, true, $settlementRate, $debtId);
             } catch (ManualTransferRejected $e) {
                 throw ManualTransferFailureMapper::map($e, $command->expectedVersion, $transfer->version);
             }
             if ($next !== $transfer) {
                 $this->repository->updateManual($next);
+                $this->shares->replay($targets);
             }
 
             return $this->queries->detail($next->id, $actorId);

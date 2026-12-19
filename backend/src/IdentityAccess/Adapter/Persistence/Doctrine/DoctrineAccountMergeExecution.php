@@ -35,7 +35,7 @@ final readonly class DoctrineAccountMergeExecution implements AccountMergeExecut
         try {
             // Regular finance commands lock different aggregate roots before inspecting users.
             // Refuse contention instead of waiting on those locks while holding an account row.
-            $this->connection->executeStatement('LOCK TABLE connect, connect_invitation, debt, debt_participant, transfer IN EXCLUSIVE MODE NOWAIT');
+            $this->connection->executeStatement('LOCK TABLE connect, connect_invitation, debt, debt_participant, debt_payers, transfer IN EXCLUSIVE MODE NOWAIT');
             $accounts = $this->connection->fetchFirstColumn(
                 'SELECT id FROM app_user WHERE id IN (?, ?) ORDER BY id FOR UPDATE NOWAIT',
                 [$primary, $joined],

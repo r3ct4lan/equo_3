@@ -14,6 +14,9 @@ const props = withDefaults(defineProps<{
   fixedPeople?: Person[]
   disabled?: boolean
   emptyText?: string
+  addLabel?: string
+  removeLabel?: string
+  activeOnly?: boolean
   notFoundText?: string
 }>(), {
   debtId: undefined,
@@ -25,6 +28,8 @@ const props = withDefaults(defineProps<{
   fixedPeople: () => [],
   disabled: false,
   emptyText: undefined,
+  addLabel: undefined,
+  removeLabel: undefined,
   notFoundText: undefined
 })
 const selected = defineModel<Person[]>({ required: true })
@@ -45,7 +50,7 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let generation = 0
 const selectedIds = computed(() => new Set([...props.fixedPeople, ...selected.value].map(person => person.id)))
 function available(person: Person): boolean {
-  return !props.excludeIds.includes(person.id) && (!props.selectedList || !selectedIds.value.has(person.id))
+  return (!props.activeOnly || person.isActive) && !props.excludeIds.includes(person.id) && (!props.selectedList || !selectedIds.value.has(person.id))
 }
 
 const matchingChoices = computed(() => {
@@ -257,7 +262,7 @@ const { t } = useTranslation()
             variant="link"
             size="icon"
             icon="close"
-            :aria-label="person.isSelf ? t('Remove me') : `${t('Remove')} ${person.name}`"
+            :aria-label="removeLabel ? removeLabel + ' · ' + person.person.name : person.isSelf ? t('Remove me') : `${t('Remove')} ${person.name}`"
             :disabled="disabled"
             @click="remove(person.id, $event)"
           />
@@ -279,7 +284,7 @@ const { t } = useTranslation()
       :loading="loading"
       :disabled="disabled"
       :empty-text="emptyText"
-      :placeholder="selectedList ? t('Add participant') : t('Choose people')"
+      :placeholder="addLabel ?? (selectedList ? t('Add participant') : t('Choose people'))"
       @update:model-value="update"
       @search="query = $event"
       @open="onOpen"

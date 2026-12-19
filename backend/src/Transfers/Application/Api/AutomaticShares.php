@@ -8,10 +8,14 @@ use DateTimeImmutable;
 
 interface AutomaticShares
 {
-    public function create(string $connectId, string $payerId, string $receiverId, int $amount, string $debtId, string $participantId, DateTimeImmutable $createdAt, string $currency = 'EUR'): string;
+    /**
+     * @param array<string,int>                                          $contributions
+     * @param list<array{participantId:string,userId:string,amount:int}> $participants
+     */
+    public function allocate(string $debtId, array $contributions, array $participants, DateTimeImmutable $now, string $currency): void;
 
-    /** @param list<array{participantId:string,userId:string,isDeleted:bool,amount?:int}> $participants */
-    public function recalculate(string $debtId, string $payerId, array $participants, int $amount, DateTimeImmutable $now, string $currency = 'EUR'): void;
+    /** @return list<array{transferId:string,creditorId:string,debtorId:string,connectId:string,amount:int,remainingAmount:int}> */
+    public function obligations(string $debtId): array;
 
     public function removeForDebt(string $debtId): void;
 

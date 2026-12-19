@@ -16,22 +16,22 @@ use App\Debts\Domain\Money;
 use App\IdentityAccess\Application\Api\AccountAccess;
 use App\IdentityAccess\Application\Api\Error\ApplicationFailure;
 use App\IdentityAccess\Application\Api\Error\ApplicationFailureCode;
-use App\Transfers\Application\Api\AutomaticShares;
 
 final readonly class CreateDebt
 {
-    public function __construct(private DebtRepositoryPort $repository, private DebtRuntimePort $runtime, private DebtIdempotencyPort $idempotency, private AccountAccess $accounts, private ConnectAccess $connects, private AutomaticShares $shares, private DebtViews $views, private ExchangeMarket $market, private ReceiptAllocation $allocation, private ReceiptStorage $receipts, private ExpenseAllocation $expenses)
+    public function __construct(private DebtRepositoryPort $repository, private DebtRuntimePort $runtime, private DebtIdempotencyPort $idempotency, private AccountAccess $accounts, private ConnectAccess $connects, private DebtLedger $ledger, private DebtViews $views, private ExchangeMarket $market, private ReceiptAllocation $allocation, private ReceiptStorage $receipts, private ExpenseAllocation $expenses)
     {
     }
 
     /** @return array{status:int,body:array<string,mixed>} */
     public function handle(CreateDebtCommand $command, string $authorId): array
     {
-        if ($authorId !== $command->payerId && !in_array($authorId, $command->participantIds, true)) {
+        $paid = $command->payers ?? [$command->payerId => $command->totalAmount];
+        if (!Debt::validRoles($authorId, $command->participantIds, $paid)) {
             throw new ApplicationFailure(ApplicationFailureCode::InvalidParticipant);
         }
 
-        return $this->runtime->run(function () use ($command, $authorId): array {
+        return $this->runtime->run(function () use ($command, $authorId, $paid): array {
             $scope = 'user:'.$authorId;
             $operation = 'debt.create';
             $stored = $this->idempotency->begin($scope, $operation, $command->idempotencyKey, $command->canonical(), $this->runtime->now());
@@ -51,11 +51,8 @@ final readonly class CreateDebt
             if (null !== $command->receipt) {
                 $amounts = $this->allocation->shares($command->receipt, $command->totalAmount, $users);
                 $users = array_values(array_filter($users, static fn (string $id): bool => $id === $authorId || isset($amounts[$id])));
-                if ([] === array_diff($users, [$command->payerId])) {
-                    throw new ApplicationFailure(ApplicationFailureCode::InvalidParticipant);
-                }
             }
-            $ids = array_values(array_unique([$authorId, $command->payerId, ...$users]));
+            $ids = array_values(array_unique([$authorId, ...array_keys($paid), ...$users]));
             sort($ids, SORT_STRING);
             $profileCurrency = 'EUR';
             foreach ($ids as $id) {
@@ -74,11 +71,11 @@ final readonly class CreateDebt
             $split = $command->split;
             if (null !== $split) {
                 $amounts = $this->expenses->shares($split, $command->totalAmount, $users);
-                $users = array_values(array_filter($users, static fn (string $id): bool => $id === $authorId || $id === $command->payerId || $amounts[$id] > 0));
-                if ([] === array_diff($users, [$command->payerId])) {
-                    throw new ApplicationFailure(ApplicationFailureCode::InvalidParticipant);
-                }
+                $users = array_values(array_filter($users, static fn (string $id): bool => $id === $authorId || isset($paid[$id]) || $amounts[$id] > 0));
                 $split = ExpenseAllocation::retain($split, $users);
+            }
+            if (!Debt::validRoles($authorId, $users, $paid)) {
+                throw new ApplicationFailure(ApplicationFailureCode::InvalidParticipant);
             }
             $now = $this->runtime->now();
             $debtId = $this->runtime->newId();
@@ -91,7 +88,7 @@ final readonly class CreateDebt
             $targetCurrency = $profileCurrency;
             $this->market->validateManualRate($currency, $targetCurrency, $command->manualRate);
             $rateCurrency = null === $command->manualRate ? null : $targetCurrency;
-            $debt = new Debt($debtId, $command->title, $command->description, new Money($command->totalAmount, $currency, $command->manualRate, $rateCurrency), $command->payerId, $authorId, $now, $participants, split: $split);
+            $debt = new Debt($debtId, $command->title, $command->description, new Money($command->totalAmount, $currency, $command->manualRate, $rateCurrency), $command->payerId, $authorId, $now, $participants, split: $split, payers: $command->payers);
             $this->repository->save($debt);
             if (null !== $command->receipt) {
                 $receipt = ReceiptAllocation::withoutZeroAssignments($command->receipt);
@@ -101,20 +98,7 @@ final readonly class CreateDebt
                     $this->receipts->attach($command->receipt['uploadId'], $authorId, $debtId, $receipt);
                 }
             }
-            $participantIds = array_map(static fn (DebtParticipant $p): string => $p->userId, $participants);
-            sort($participantIds, SORT_STRING);
-            foreach ($participantIds as $i => $first) {
-                foreach (array_slice($participantIds, $i + 1) as $second) {
-                    $this->connects->ensurePair($first, $second);
-                }
-            }
-            foreach ($participants as $p) {
-                if ($p->userId === $debt->payerId || 0 === $debt->shareFor($p)) {
-                    continue;
-                }
-                $connectId = $this->connects->ensurePair($debt->payerId, $p->userId);
-                $this->shares->create($connectId, $debt->payerId, $p->userId, $debt->shareFor($p), $debtId, $p->id, $now, $currency);
-            }
+            $this->ledger->record($debt, $now);
             $body = $this->views->detail($debt, $authorId);
             $this->idempotency->complete($scope, $operation, $command->idempotencyKey, 201, $body, $authorId);
 

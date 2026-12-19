@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Tests\Integration\Transfers;
 
+use App\Debts\Application\CreateDebtCommand;
+use App\Debts\Application\UpdateDebtCommand;
 use App\Tests\Fixture\Concurrency\ManualTransferCommandRunner;
 use App\Transfers\Application\CreateManualTransferCommand;
 use App\Transfers\Application\UpdateManualTransferCommand;
@@ -39,7 +41,7 @@ final class ManualTransferConcurrencyTest extends KernelTestCase
         if ($this->db->isTransactionActive()) {
             $this->db->rollBack();
         }
-        foreach (['transfer' => 'sender_id', 'debt_participant' => 'user_id', 'debt' => 'payer_id', 'idempotency_record' => 'user_id', 'connect' => 'first_user_id'] as $table => $column) {
+        foreach (['transfer' => 'sender_id', 'debt_participant' => 'user_id', 'debt_payers' => 'user_id', 'debt' => 'payer_id', 'idempotency_record' => 'user_id', 'connect' => 'first_user_id'] as $table => $column) {
             $this->db->executeStatement('DELETE FROM '.$table.' WHERE '.$column.' IN (?,?,?)', $this->users);
             if ('connect' === $table) {
                 $this->db->executeStatement('DELETE FROM connect WHERE second_user_id IN (?,?,?)', $this->users);
@@ -59,7 +61,7 @@ final class ManualTransferConcurrencyTest extends KernelTestCase
         [$a,$payer,$other] = $this->users;
         $first = ['author' => $a, 'connect' => (string) $this->db->fetchOne('SELECT id FROM connect WHERE (first_user_id=? AND second_user_id=?) OR (first_user_id=? AND second_user_id=?)', [$a, $other, $other, $a]), 'other' => $other, 'key' => Uuid::v4()->toRfc4122(), 'amount' => 1001];
         if ('linked' === $race) {
-            $debt = $c->get('test.create_debt')->handle(new \App\Debts\Application\CreateDebtCommand('Concurrent settlement', null, 1500, $other, [$a], false, Uuid::v4()->toRfc4122()), $other)['body'];
+            $debt = $c->get('test.create_debt')->handle(new CreateDebtCommand('Concurrent settlement', null, 1500, $other, [$a], false, Uuid::v4()->toRfc4122()), $other)['body'];
             $first['share'] = $debt['participants'][0]['transferId'];
         }
         $second = $first;
@@ -127,6 +129,24 @@ final class ManualTransferConcurrencyTest extends KernelTestCase
         }
     }
 
+    public function testConcurrentCorrectionUsesTheNewContributionsUnderTheExpenseLock(): void
+    {
+        $container = self::getContainer();
+        [$a, $b, $v] = $this->users;
+        $key = static fn (): string => Uuid::v4()->toRfc4122();
+        $payers = static fn (int $first): array => [['userId' => $a, 'amount' => $first], ['userId' => $b, 'amount' => 12000 - $first]];
+        $expense = $container->get('test.create_debt')->handle(new CreateDebtCommand('Shared', null, 12000, '', $this->users, false, $key(), payers: $payers(7000)), $a)['body'];
+        $pair = (string) $this->db->fetchOne('SELECT id FROM connect WHERE first_user_id=? AND second_user_id=?', [min($a, $v), max($a, $v)]);
+        $payment = $container->get('test.create_manual_transfer')->handle(new CreateManualTransferCommand($pair, $v, $a, 3000, $key(), relatedDebtId: $expense['id']), $v)['body'];
+        self::assertSame(3000, $payment['creditedAmount']);
+
+        $this->db->beginTransaction();
+        $container->get('test.update_debt')->handle(new UpdateDebtCommand($expense['id'], 'Shared', null, 12000, $this->users, false, 1, payers: $payers(6000)), $a);
+        $this->assertBlockedUpdateResult(['author' => $v, 'transfer' => $payment['id'], 'sender' => $v, 'receiver' => $a, 'amount' => 3100, 'version' => 1], 'version:2');
+        self::assertSame(['credited_amount' => 2000, 'excess_amount' => 1100], $this->db->fetchAssociative('SELECT credited_amount, excess_amount FROM transfer WHERE id=?', [$payment['id']]));
+        self::assertSame(2000, (int) $this->db->fetchOne('SELECT SUM(amount-credited_amount) FROM transfer WHERE debt_id=? AND NOT is_deleted', [$expense['id']]));
+    }
+
     public function testActualRowLockSerializesUpdateAndDeleteWriters(): void
     {
         $c = self::getContainer();
@@ -163,7 +183,7 @@ final class ManualTransferConcurrencyTest extends KernelTestCase
             do {
                 $blocked = (int) $this->db->fetchOne('SELECT cardinality(pg_blocking_pids(?))', [$pid]);
             } while (0 === $blocked && microtime(true) < $deadline);
-            self::assertGreaterThan(0, $blocked, 'Contender must wait on the manual transfer row lock.');
+            self::assertGreaterThan(0, $blocked, 'Contender must wait on a real writer lock.');
             $this->db->commit();
             self::assertSame($expected, trim((string) fgets($pipes[1])));
         } finally {

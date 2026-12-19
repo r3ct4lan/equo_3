@@ -17,11 +17,10 @@ use App\Debts\Domain\Money;
 use App\IdentityAccess\Application\Api\AccountAccess;
 use App\IdentityAccess\Application\Api\Error\ApplicationFailure;
 use App\IdentityAccess\Application\Api\Error\ApplicationFailureCode;
-use App\Transfers\Application\Api\AutomaticShares;
 
 final readonly class UpdateDebt
 {
-    public function __construct(private DebtRepositoryPort $repository, private DebtRuntimePort $runtime, private AccountAccess $accounts, private ConnectAccess $connects, private AutomaticShares $shares, private DebtViews $views, private ExchangeMarket $market, private ReceiptAllocation $allocation, private ReceiptStorage $receipts, private ExpenseAllocation $expenses)
+    public function __construct(private DebtRepositoryPort $repository, private DebtRuntimePort $runtime, private AccountAccess $accounts, private ConnectAccess $connects, private DebtLedger $ledger, private DebtViews $views, private ExchangeMarket $market, private ReceiptAllocation $allocation, private ReceiptStorage $receipts, private ExpenseAllocation $expenses)
     {
     }
 
@@ -37,14 +36,18 @@ final readonly class UpdateDebt
                 throw new ApplicationFailure(ApplicationFailureCode::Forbidden);
             }
             $current = array_map(static fn (DebtParticipant $p): string => $p->userId, $debt->currentParticipants());
-            $ids = array_values(array_unique([$debt->createdById, $debt->payerId, ...$current, ...$command->changes->participantIds]));
+            $payers = $command->changes->payers;
+            if (null !== $debt->payers && null === $payers) {
+                throw new ApplicationFailure(ApplicationFailureCode::ValidationError);
+            }
+            $ids = array_values(array_unique([...$debt->people(), ...array_keys($payers ?? []), ...$command->changes->participantIds]));
             sort($ids, SORT_STRING);
             $active = [];
             $eligible = [];
             foreach ($ids as $id) {
                 $account = $this->accounts->find($id, true);
                 $active[$id] = null !== $account && $account->isActive;
-                $eligible[$id] = null !== $account && ($id === $actorId || in_array($id, $current, true) || $this->connects->exists($actorId, $id) || $this->repository->isCoParticipant($actorId, $id));
+                $eligible[$id] = null !== $account && ($debt->accessibleTo($id) || $this->connects->exists($actorId, $id) || $this->repository->isCoParticipant($actorId, $id));
             }
             $old = $debt->totalAmount;
             if (null !== $command->currency && $command->currency !== $old->currency) {
@@ -61,7 +64,7 @@ final readonly class UpdateDebt
                 throw new ApplicationFailure(ApplicationFailureCode::ValidationError);
             }
             $participants = $change->participantIds;
-            if (count(array_unique($participants)) !== count($participants) || in_array($debt->payerId, $participants, true)) {
+            if (count(array_unique($participants)) !== count($participants) || (null === $payers && in_array($debt->payerId, $participants, true))) {
                 throw new ApplicationFailure(ApplicationFailureCode::InvalidParticipant);
             }
             $includePayer = $change->includePayerInSplit;
@@ -79,7 +82,7 @@ final readonly class UpdateDebt
                 }
                 $selected = $includePayer ? [...$participants, $debt->payerId] : $participants;
                 $amounts = $this->expenses->shares($split, $money->minorUnits, $selected);
-                $participants = array_values(array_filter($participants, static fn (string $id): bool => $id === $actorId || $amounts[$id] > 0));
+                $participants = array_values(array_filter($participants, static fn (string $id): bool => $id === $actorId || isset($payers[$id]) || $amounts[$id] > 0));
                 $split = ExpenseAllocation::retain($split, $includePayer ? [...$participants, $debt->payerId] : $participants);
             }
             if (null !== $receipt) {
@@ -98,7 +101,7 @@ final readonly class UpdateDebt
                     }
                 }
             }
-            $changes = new DebtUpdate($change->title, $change->description, $money, $participants, $includePayer, $amounts, $receiptChanged, $split);
+            $changes = new DebtUpdate($change->title, $change->description, $money, $participants, $includePayer, $amounts, $receiptChanged, $split, $payers);
             try {
                 $next = $debt->revise($changes, $actorId, $command->expectedVersion, $active, $eligible, $this->runtime->newId(...), $this->runtime->now());
             } catch (DebtUpdateRejected $e) {
@@ -119,17 +122,7 @@ final readonly class UpdateDebt
                 }
             }
             if (!$next->hasSameSplitAs($debt)) {
-                $nextIds = array_map(static fn (DebtParticipant $p): string => $p->userId, $next->currentParticipants());
-                sort($nextIds, SORT_STRING);
-                $added = array_diff($nextIds, $current);
-                foreach ($nextIds as $i => $first) {
-                    foreach (array_slice($nextIds, $i + 1) as $second) {
-                        if (in_array($first, $added, true) || in_array($second, $added, true)) {
-                            $this->connects->ensurePair($first, $second);
-                        }
-                    }
-                }
-                $this->shares->recalculate($next->id, $next->payerId, array_map(static fn (DebtParticipant $p): array => ['participantId' => $p->id, 'userId' => $p->userId, 'isDeleted' => $p->isDeleted, 'amount' => $next->shareFor($p)], $next->participants), $next->shareAmount(), $this->runtime->now(), $next->totalAmount->currency);
+                $this->ledger->record($next, $this->runtime->now(), $debt);
             }
 
             return $this->views->detail($next, $actorId);

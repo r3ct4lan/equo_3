@@ -42,9 +42,7 @@ final readonly class ReceiptPhotos
             if ($debt->isDeleted) {
                 throw new ApplicationFailure(ApplicationFailureCode::DebtDeleted);
             }
-            $ids = array_unique([$actor, $debt->payerId]);
-            sort($ids, SORT_STRING);
-            foreach ($ids as $person) {
+            foreach ($debt->requiredActiveUsers() as $person) {
                 if (!$this->accounts->find($person, true)?->isActive) {
                     throw new ApplicationFailure(ApplicationFailureCode::DebtFrozen);
                 }

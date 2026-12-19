@@ -2,17 +2,20 @@
 import { RiBankCardLine } from '@remixicon/vue'
 import type { ConnectView } from '~/types/connects'
 import type { TransferView } from '~/types/finance'
+import type { ExpensePayment } from '~/utils/expense-payments'
 import type { DialogTarget, FocusTarget } from '~/types/ui'
 import { toApiClientError } from '~/utils/api-error'
 
-const props = defineProps<{ shareId: string, debtId: string }>()
-const emit = defineEmits<{ created: [], reload: [] }>()
+const props = defineProps<{ shareId?: string, debtId: string, options?: ExpensePayment[] }>()
+const emit = defineEmits<{ created: [payment: TransferView], reload: [] }>()
 const { $auth } = useNuxtApp()
 const { state } = useCurrentUser()
 const { t } = useTranslation()
 const dialog = useTemplateRef<DialogTarget>('dialog')
 const trigger = useTemplateRef<FocusTarget>('trigger')
-const payment = shallowRef<{ connect: ConnectView, share: TransferView } | null>(null)
+const payment = shallowRef<{ connect: ConnectView, share?: TransferView, expense?: ExpensePayment } | null>(null)
+const counterparty = ref(props.options?.[0]?.user.id)
+const choice = computed(() => props.options?.find(option => option.user.id === counterparty.value))
 const pending = ref(false)
 const requestId = ref<string | null>(null)
 let generation = 0
@@ -24,13 +27,17 @@ async function load(): Promise<void> {
   pending.value = true
   requestId.value = null
   try {
-    const share = await $auth.protectedRequest<TransferView>('/v1/transfers/' + encodeURIComponent(props.shareId))
+    const expense = choice.value
+    const share = props.shareId ? await $auth.protectedRequest<TransferView>('/v1/transfers/' + encodeURIComponent(props.shareId)) : undefined
     if (current !== generation || state.value.user?.id !== viewer) return
-    if (share.type !== 'DEBT_SHARE' || share.isDeleted || share.receiver.id !== viewer
-      || share.debtReference?.id !== props.debtId || !share.debtReference.isAccessible || (share.remainingAmount ?? 0) <= 0) return
-    const connect = await $auth.protectedRequest<ConnectView>('/v1/connects/' + encodeURIComponent(share.connectId))
-    if (current !== generation || state.value.user?.id !== viewer || !connect.canCreateTransfer || connect.otherUser.id !== share.sender.id) return
-    payment.value = { connect, share }
+    if (share && (share.type !== 'DEBT_SHARE' || share.isDeleted || share.receiver.id !== viewer
+      || share.debtReference?.id !== props.debtId || !share.debtReference.isAccessible || (share.remainingAmount ?? 0) <= 0)) return
+    const connectId = expense?.connectId ?? share?.connectId
+    if (!connectId) return
+    const connect = await $auth.protectedRequest<ConnectView>('/v1/connects/' + encodeURIComponent(connectId))
+    if (current !== generation || state.value.user?.id !== viewer || !connect.canCreateTransfer || connect.id !== connectId
+      || connect.otherUser.id !== (expense?.user.id ?? share?.sender.id)) return
+    payment.value = { connect, share, expense }
     await nextTick()
     dialog.value?.focusFirst('#payment-amount')
   }
@@ -40,6 +47,13 @@ async function load(): Promise<void> {
   finally {
     if (current === generation) pending.value = false
   }
+}
+
+function changeCounterparty(userId: string): void {
+  if (pending.value || !userId || userId === counterparty.value) return
+  counterparty.value = userId
+  payment.value = null
+  void load()
 }
 
 function open(): void {
@@ -58,9 +72,9 @@ function close(restoreFocus = true): void {
   if (restoreFocus) void nextTick(() => trigger.value?.focus())
 }
 
-function finish(action: 'created' | 'reload'): void {
+function finish(result?: TransferView): void {
   close(false)
-  if (action === 'created') emit('created')
+  if (result) emit('created', result)
   else emit('reload')
 }
 
@@ -83,7 +97,7 @@ onBeforeUnmount(() => {
         aria-hidden="true"
         focusable="false"
       />
-      {{ t('Pay') }}
+      {{ choice && !choice.outgoing ? t('Record payment') : t('Pay') }}
     </UiButton>
     <UiDialog
       ref="dialog"
@@ -103,8 +117,11 @@ onBeforeUnmount(() => {
         v-if="payment"
         :connect="payment.connect"
         :initial-share="payment.share"
-        @created="finish('created')"
-        @reload="finish('reload')"
+        :expense="payment.expense"
+        :counterparties="options"
+        @counterparty="changeCounterparty"
+        @created="finish"
+        @reload="finish()"
       />
       <UiCard
         v-else
@@ -129,6 +146,13 @@ onBeforeUnmount(() => {
           retry-label="Try again"
           @retry="load"
         />
+        <UiButton
+          v-if="!pending && options"
+          variant="secondary"
+          @click="finish()"
+        >
+          {{ t('Reload expense') }}
+        </UiButton>
       </UiCard>
     </UiDialog>
   </div>

@@ -81,6 +81,10 @@ services:
         alias: App\Connects\Application\CreateConnect
         public: true
 
+    test.merge_expenses:
+        alias: App\Debts\Application\MergeExpenses
+        public: true
+
     test.create_debt:
         alias: App\Debts\Application\CreateDebt
         public: true

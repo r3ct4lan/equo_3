@@ -1,6 +1,7 @@
 import {
   enableAutoUnmount, flushPromises
 } from '@vue/test-utils'
+import { selectValue } from '../helpers/select'
 import {
   mockNuxtImport, mountSuspended
 } from '@nuxt/test-utils/runtime'
@@ -99,6 +100,106 @@ describe('financial journey components', () => {
     navigation.mockReset().mockResolvedValue(undefined)
     signedIn()
   })
+  it('splits the unpaid amount in payer order, independently of participation, and posts the displayed amounts', async () => {
+    const gleb = { id: 'gleb', name: 'Gleb', isActive: true }
+    auth.protectedRequest.mockImplementation(async path => path === '/v1/debt-people' ? page([self, other, gleb]) : options(path))
+    const wrapper = await mountSuspended(CreateDebtForm)
+    signedIn()
+    await flushPromises()
+    await wrapper.get('#debt-title').setValue('Tickets')
+    await wrapper.get('#debt-amount').setValue('120.01')
+    await wrapper.get('[data-testid="edit-payers"]').trigger('click')
+    const picker = wrapper.get('[data-testid="expense-payers"]')
+    const add = async (id: string) => {
+      await picker.get('input[role="combobox"]').trigger('focus')
+      await flushPromises()
+      await picker.get('[data-value="' + id + '"]').trigger('click')
+    }
+    const input = (id: string) => picker.get<HTMLInputElement>('[data-testid="contribution-' + id + '"]')
+    await input('self').setValue('70')
+    await add('other')
+    expect(input('other').element.placeholder).toBe('50.01')
+    await add('gleb')
+    expect(input('other').element.placeholder).toBe('25.00')
+    expect(input('gleb').element.placeholder).toBe('25.01')
+    await input('other').setValue('0')
+    expect(input('other').attributes('aria-invalid')).toBe('true')
+    await wrapper.get('form').trigger('submit')
+    expect(auth.protectedRequest.mock.calls.some(([, request]) => request?.method === 'POST')).toBe(false)
+    await input('other').setValue('30')
+    expect(input('gleb').element.placeholder).toBe('20.01')
+    await input('other').setValue('')
+    await wrapper.get('form').trigger('submit')
+    expect(auth.protectedRequest).toHaveBeenCalledWith('/v1/debts', expect.objectContaining({
+      body: {
+        title: 'Tickets', totalAmount: 12001, currency: 'EUR', description: null, participantIds: ['self'],
+        payers: [{ userId: 'self', amount: 7000 }, { userId: 'other', amount: 2500 }, { userId: 'gleb', amount: 2501 }]
+      }
+    }))
+  })
+
+  it('restores all saved contributions and replaces an inactive payer without changing receipt assignments', async () => {
+    const inactive = { id: 'former', name: 'Former', isActive: false }
+    const replacement = { id: 'new', name: 'Gleb', isActive: true }
+    const wrapper = await mountSuspended(EditDebtForm, { props: {
+      debt: {
+        ...debt, payer: inactive, includePayerInSplit: false, totalAmount: 9000,
+        payers: [{ user: inactive, amount: 3000, connectId: 'former' }, { user: self, amount: 6000, connectId: null }],
+        receipt: { uploadId: null, photos: [], discount: 0, remainder: {}, lines: [
+          { name: 'Tickets', quantity: '1', amount: 9000, unitPrice: 9000, assignments: { self: null, other: null } }
+        ] }
+      }, etag: '"7"'
+    } })
+    await flushPromises()
+    expect(wrapper.get<HTMLInputElement>('[data-testid="contribution-former"]').element.value).toBe('30.00')
+    expect(wrapper.get<HTMLInputElement>('[data-testid="contribution-self"]').element.value).toBe('60.00')
+    wrapper.getComponent(DebtPeoplePicker).vm.$emit('update:modelValue', [self, replacement])
+    await flushPromises()
+    expect(wrapper.get<HTMLInputElement>('[data-testid="contribution-new"]').element.placeholder).toBe('30.00')
+    await wrapper.get('form').trigger('submit')
+    const command = auth.protectedRequest.mock.calls.find(([, request]) => request?.method === 'PUT')?.[1]
+    expect(command.headers).toEqual({ 'If-Match': '"7"' })
+    expect(command.body).toMatchObject({
+      payers: [{ userId: 'self', amount: 6000 }, { userId: 'new', amount: 3000 }], participantIds: ['other', 'self'],
+      receipt: { lines: [{ assignments: { self: null, other: null } }] }
+    })
+    expect(command.body).not.toHaveProperty('includePayerInSplit')
+  })
+
+  it('upgrades an existing weighted expense in Russian, retaining the original split and localizing automatic inputs', async () => {
+    const wrapper = await mountSuspended(EditDebtForm, { props: {
+      debt: { ...debt, currency: 'EUR', totalAmount: 12001, split: { method: 'percent', values: { self: 60, other: 40 } } },
+      etag: '"2"'
+    } })
+    signedIn()
+    useLocale().setLocale('ru')
+    try {
+      await flushPromises()
+      const edit = wrapper.get('[data-testid="edit-payers"]')
+      expect(edit.text()).toBe('Добавить или изменить плательщиков')
+      await edit.trigger('click')
+      const picker = wrapper.get('[data-testid="expense-payers"]')
+      await picker.get('[aria-label="Вклад · Alex"]').setValue('70')
+      await picker.get('input[role="combobox"]').trigger('focus')
+      await flushPromises()
+      await picker.get('[data-value="other"]').trigger('click')
+      const field = picker.get('[aria-label="Вклад · Boris"]')
+      expect(field.attributes('placeholder')).toBe('50,01')
+      expect(field.attributes('inputmode')).toBe('decimal')
+      expect(picker.get('[aria-label="Убрать плательщика · Boris"]').exists()).toBe(true)
+      await wrapper.get('form').trigger('submit')
+      const command = auth.protectedRequest.mock.calls.find(([, options]) => options?.method === 'PUT')?.[1]
+      expect(command.body).toMatchObject({
+        payers: [{ userId: 'self', amount: 7000 }, { userId: 'other', amount: 5001 }], participantIds: ['other', 'self'],
+        split: { method: 'percent', values: { self: 60, other: 40 } }
+      })
+      expect(command.body).not.toHaveProperty('includePayerInSplit')
+    }
+    finally {
+      useLocale().setLocale('en')
+    }
+  })
+
   it('fills and recalculates an exact remainder until the author types into it', async () => {
     const wrapper = await mountSuspended(CreateDebtForm)
     signedIn()
@@ -832,6 +933,54 @@ describe('financial journey components', () => {
     expect(wrapper.text()).not.toContain('Dinner')
     expect(wrapper.text()).toContain('No expenses yet')
     wrapper.unmount()
+  })
+  it('shows all contributions, lets a debtor pay a different creditor and reloads the remaining obligations', async () => {
+    const anna = { id: 'anna', name: 'Anna', isActive: true }
+    const gleb = { id: 'gleb', name: 'Gleb', isActive: true }
+    const dinner = {
+      ...debt, payer: anna, totalAmount: 8000, currency: 'EUR', shareAmount: 2000, participantCount: 4,
+      payers: [{ user: anna, amount: 4000, connectId: 'ca' }, { user: other, amount: 4000, connectId: 'cb' }],
+      participants: [self, anna, other, gleb].map(user => ({ ...debt.participants[0], isPayer: user === anna || user === other, user, debtParticipantId: user.id, shareAmount: 2000 })),
+      obligations: [
+        { debtorId: 'self', creditorId: 'anna', amount: 2000, remainingAmount: 2000, connectId: 'ca', transferId: 's1' },
+        { debtorId: 'gleb', creditorId: 'other', amount: 2000, remainingAmount: 2000, connectId: null, transferId: null }
+      ]
+    }
+    let recorded = false
+    auth.protectedRequest.mockImplementation(async (path, request) => {
+      if (request?.method === 'POST') {
+        recorded = true
+        return { ...transfer, id: 'manual', type: 'MANUAL', relatedDebtId: 'debt' }
+      }
+      if (path === '/v1/connects/ca' || path === '/v1/connects/cb') {
+        return { id: path.slice(-2), canCreateTransfer: true, otherUser: path.endsWith('ca') ? anna : other, balanceAmount: 0 }
+      }
+      return recorded ? { ...dinner, obligations: [{ ...dinner.obligations[1], creditorId: 'anna' }] } : dinner
+    })
+    const wrapper = await mountSuspended(DebtCard, { route: '/debts/debt' })
+    signedIn()
+    await flushPromises()
+    expect(wrapper.get('.expense-detail__metadata').text()).toContain('Boris')
+    expect(wrapper.get('.expense-detail__metadata').text().match(/€40.00/gu)).toHaveLength(2)
+    const before = wrapper.get('[data-testid="expense-obligations"]')
+    expect(before.text()).toContain('Alex → Anna')
+    expect(before.text()).toContain('Gleb → Boris')
+    expect(before.get('a[href="/transfers/s1"]').exists()).toBe(true)
+    await before.get('button.payment-trigger').trigger('click')
+    await flushPromises()
+    await selectValue(wrapper, 'payment-counterparty', 'other')
+    await flushPromises()
+    expect(wrapper.get<HTMLInputElement>('#payment-amount').element.value).toBe('20.00')
+    await wrapper.get('#payment-amount').setValue('25.00')
+    expect(wrapper.get('dialog').text()).toContain('Overpayment · €5.00')
+    expect(wrapper.get('dialog').text()).not.toContain('Expected balance')
+    await wrapper.get('dialog form').trigger('submit')
+    await flushPromises()
+    expect(auth.protectedRequest).toHaveBeenCalledWith('/v1/connects/cb/transfers', expect.objectContaining({
+      body: { currency: 'EUR', amount: 2500, senderId: 'self', receiverId: 'other', relatedDebtId: 'debt' }
+    }))
+    expect(wrapper.get('[data-testid="expense-obligations"]').text()).toContain('Gleb → Anna')
+    expect(wrapper.find('.payment-trigger').exists()).toBe(false)
   })
   it('shows removed and inactive payer notices on expense rows', async () => {
     auth.protectedRequest.mockResolvedValue(page([{ ...debt, isDeleted: true, payer: { ...self, isActive: false } }]))

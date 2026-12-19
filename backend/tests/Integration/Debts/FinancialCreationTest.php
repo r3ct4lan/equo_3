@@ -4,10 +4,16 @@ declare(strict_types=1);
 
 namespace App\Tests\Integration\Debts;
 
+use App\Debts\Adapter\Persistence\Doctrine\DoctrineDebtRepository;
 use App\Debts\Application\CreateDebt;
 use App\Debts\Application\CreateDebtCommand;
+use App\Debts\Domain\Debt;
+use App\Debts\Domain\DebtParticipant;
+use App\Debts\Domain\DebtUpdate;
+use App\Debts\Domain\Money;
 use App\IdentityAccess\Application\Api\Error\ApplicationFailure;
 use App\IdentityAccess\Application\Api\Error\ApplicationFailureCode;
+use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\DriverException;
 use Doctrine\ORM\EntityManagerInterface;
@@ -61,11 +67,36 @@ final class FinancialCreationTest extends KernelTestCase
     private function counts(): array
     {
         $result = [];
-        foreach (['debt', 'debt_participant', 'connect', 'transfer', 'idempotency_record'] as $table) {
+        foreach (['debt', 'debt_payers', 'debt_participant', 'connect', 'transfer', 'idempotency_record'] as $table) {
             $result[$table] = (int) $this->db->fetchOne('SELECT COUNT(*) FROM '.$table);
         }
 
         return $result;
+    }
+
+    public function testExplicitPayersRoundTripUnderLockAndThroughViewerPagination(): void
+    {
+        [$author, $payer, $other] = $this->users;
+        $repo = new DoctrineDebtRepository($this->db);
+        $now = new DateTimeImmutable();
+        $id = Uuid::v4()->toRfc4122();
+        $paid = [$author => 6000, $payer => 3000];
+        $parts = [new DebtParticipant(Uuid::v4()->toRfc4122(), $id, $author, $now)];
+        $debt = new Debt($id, 'Tickets', null, new Money(9000), $author, $author, $now, $parts, payers: $paid);
+        $repo->save($debt);
+        self::assertSame($paid, $repo->page($payer, 1, null, null, true)[0]->payers);
+        $locked = $repo->find($id, true);
+        self::assertNotNull($locked);
+        self::assertSame($paid, $locked->payers);
+        $changed = [$other => 2500, $author => 6500];
+        $update = new DebtUpdate('Tickets', null, new Money(9000), [$author], false, payers: $changed);
+        $active = array_fill_keys($this->users, true);
+        $next = $locked->revise($update, $author, 1, $active, $active, static fn (): string => 'unused', $now);
+        $repo->update($next);
+        self::assertSame([], $repo->page($payer, 1, null, null));
+        self::assertSame($other, $repo->find($id)?->payerId);
+        self::assertSame($changed, $repo->page($other, 1, null, null)[0]->payers);
+        self::assertSame($changed, $repo->find($id, true)?->payers);
     }
 
     public function testExpenseRetainsSourceCurrencyAndPairOnReplay(): void
@@ -180,10 +211,15 @@ final class FinancialCreationTest extends KernelTestCase
     public function testDatabaseFailureAtEveryCreationStageRollsBackAggregateAndKey(string $table): void
     {
         $before = $this->counts();
+        $command = 'debt_payers' === $table
+            ? new CreateDebtCommand('Dinner', null, 1001, '', [$this->users[0], $this->users[2]], false, Uuid::v4()->toRfc4122(), payers: [
+                ['userId' => $this->users[0], 'amount' => 501], ['userId' => $this->users[1], 'amount' => 500],
+            ])
+            : $this->command();
         $this->db->executeStatement("CREATE FUNCTION financial_test_failure() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''controlled test failure''; END;'");
         $this->db->executeStatement('CREATE TRIGGER financial_test_failure BEFORE INSERT ON '.$table.' FOR EACH ROW EXECUTE FUNCTION financial_test_failure()');
         try {
-            $this->service->handle($this->command(), $this->users[0]);
+            $this->service->handle($command, $this->users[0]);
             self::fail('Expected rollback.');
         } catch (DriverException) {
         }
@@ -193,7 +229,7 @@ final class FinancialCreationTest extends KernelTestCase
     /** @return iterable<array{string}> */
     public static function failureStages(): iterable
     {
-        foreach (['debt', 'debt_participant', 'connect', 'transfer', 'idempotency_record'] as $table) {
+        foreach (['debt', 'debt_payers', 'debt_participant', 'connect', 'transfer', 'idempotency_record'] as $table) {
             yield [$table];
         }
     }

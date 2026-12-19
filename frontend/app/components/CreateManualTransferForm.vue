@@ -1,23 +1,24 @@
 <script setup lang="ts">
 import type { ConnectView } from '~/types/connects'
 import type { CreateManualTransferBody, TransferView } from '~/types/finance'
+import type { ExpensePayment } from '~/utils/expense-payments'
 import { manualTransferCommand, manualTransferPreview } from '~/utils/manual-transfer'
 import { formatMoney, currencyDigits, moneyInput, settlementPreview } from '~/utils/money'
 import { toApiClientError, type ApiClientError } from '~/utils/api-error'
 
 const { locale } = useLocale()
 
-const props = defineProps<{ connect: ConnectView, initialShare?: TransferView }>()
-const emit = defineEmits<{ created: [transfer: TransferView], reload: [] }>()
+const props = defineProps<{ connect: ConnectView, initialShare?: TransferView, expense?: ExpensePayment, counterparties?: ExpensePayment[] }>()
+const emit = defineEmits<{ created: [transfer: TransferView], reload: [], counterparty: [userId: string] }>()
 const { $auth } = useNuxtApp()
 const { state } = useCurrentUser()
 const profileCurrency = computed(() => props.connect.currency ?? state.value.user?.currency ?? 'EUR')
-const currency = ref(profileCurrency.value)
+const currency = ref(props.expense?.currency ?? profileCurrency.value)
 const manualRate = ref<string | null>(null)
 const quote = ref<string | null>(null)
 const selectedShare = ref<TransferView | null>(null)
-const direction = ref('you')
-const amount = ref('')
+const direction = ref(props.expense && !props.expense.outgoing ? 'other' : 'you')
+const amount = ref(props.expense ? moneyInput(props.expense.suggested, props.expense.currency) : '')
 const relatedShare = ref(props.initialShare?.id ?? '')
 const pending = ref(false)
 const uncertain = ref(false)
@@ -27,9 +28,10 @@ let generation = 0
 let attempt: { body: CreateManualTransferBody, key: string } | null = null
 const command = computed(() => manualTransferCommand(props.connect, state.value.user?.id ?? '', direction.value, amount.value, currency.value))
 const senderId = computed(() => direction.value === 'you' ? state.value.user?.id ?? '' : props.connect.otherUser.id)
-const target = computed(() => selectedShare.value?.currency ?? profileCurrency.value)
-const allocation = computed(() => selectedShare.value && command.value && quote.value
-  ? settlementPreview(command.value.amount, selectedShare.value.remainingAmount ?? selectedShare.value.amount, currency.value, target.value, quote.value)
+const target = computed(() => props.expense?.currency ?? selectedShare.value?.currency ?? profileCurrency.value)
+const available = computed(() => props.expense?.available ?? selectedShare.value?.remainingAmount ?? selectedShare.value?.amount)
+const allocation = computed(() => available.value != null && command.value && quote.value
+  ? settlementPreview(command.value.amount, available.value, currency.value, target.value, quote.value)
   : null)
 function selectShare(share: TransferView): void {
   selectedShare.value = share
@@ -48,10 +50,11 @@ watch(relatedShare, (id) => {
 watch([currency, target], () => {
   manualRate.value = null
 })
-const preview = computed(() => currency.value !== profileCurrency.value || (selectedShare.value && currency.value !== target.value) ? null : manualTransferPreview(props.connect.balanceAmount, command.value, state.value.user?.id ?? ''))
+const preview = computed(() => props.expense || currency.value !== profileCurrency.value || (selectedShare.value && currency.value !== target.value) ? null : manualTransferPreview(props.connect.balanceAmount, command.value, state.value.user?.id ?? ''))
 const message = computed(() => {
   if (error.value?.code === 'EXCHANGE_RATE_UNAVAILABLE') return 'The exchange rate is unavailable. Enter a rate or try again later.'
   if (uncertain.value) return 'The result is not confirmed. Keep this page open and retry the same payment to check it safely.'
+  if (props.expense && error.value?.code === 'VALIDATION_ERROR') return 'Check the payment amount and reload the expense to see current balances.'
   if (invalid.value || error.value?.code === 'VALIDATION_ERROR') return 'Choose who transferred money and enter a positive amount in the payment currency.'
   if (error.value?.code === 'INACTIVE_USER') return 'This payment is unavailable because an account is inactive. Reload the connection to check it.'
   if (error.value?.code === 'RESOURCE_NOT_FOUND') return 'This connection is no longer available.'
@@ -64,7 +67,8 @@ async function submit(): Promise<void> {
   if (!attempt) {
     invalid.value = !command.value
     if (!command.value) return
-    attempt = { body: { ...command.value, currency: currency.value, ...(manualRate.value ? { manualRate: manualRate.value } : {}), ...(relatedShare.value ? { relatedTransferId: relatedShare.value } : {}) }, key: crypto.randomUUID() }
+    const relation = props.expense ? { relatedDebtId: props.expense.debtId } : relatedShare.value ? { relatedTransferId: relatedShare.value } : {}
+    attempt = { body: { ...command.value, currency: currency.value, ...(manualRate.value ? { manualRate: manualRate.value } : {}), ...relation }, key: crypto.randomUUID() }
   }
   const requestGeneration = generation
   const connectId = props.connect.id
@@ -110,6 +114,10 @@ watch(() => [state.value.status, state.value.user?.id, props.connect.id], clear)
 onBeforeUnmount(clear)
 
 const { t } = useTranslation()
+const counterpartLabel = computed(() => props.expense?.outgoing ? t('Who received the money?') : t('Who transferred money?'))
+function changeCounterparty(id: string) {
+  if (!pending.value && !uncertain.value) emit('counterparty', id)
+}
 </script>
 
 <template>
@@ -125,7 +133,7 @@ const { t } = useTranslation()
     >
       {{ t('Record a payment') }}
     </UiText>
-    <UiText>{{ t('Record money already transferred between you. Either person can record either direction, including an overpayment.') }}</UiText>
+    <UiText>{{ expense ? t('Record the actual payment. Any overpayment stays between the two people involved.') : t('Record money already transferred between you. Either person can record either direction, including an overpayment.') }}</UiText>
     <FormErrorSummary
       :message="message"
       :request-id="error?.requestId"
@@ -137,7 +145,22 @@ const { t } = useTranslation()
       <legend class="visually-hidden">
         {{ t('Payment details') }}
       </legend>
-      <UiField>
+      <UiField v-if="expense && counterparties">
+        <label for="payment-counterparty">{{ counterpartLabel }}</label>
+        <UiSelect
+          id="payment-counterparty"
+          :label="counterpartLabel"
+          :model-value="expense.user.id"
+          :options="counterparties.map(option => ({ value: option.user.id, label: option.user.name }))"
+          :disabled="pending || uncertain"
+          required
+          @change="changeCounterparty"
+        />
+        <UiText variant="help">
+          {{ t('Available to credit') }} · {{ formatMoney(expense.available, target, locale) }}
+        </UiText>
+      </UiField>
+      <UiField v-else>
         <label for="payment-direction">{{ t('Who transferred money?') }}</label>
         <UiSelect
           id="payment-direction"
@@ -149,6 +172,7 @@ const { t } = useTranslation()
         />
       </UiField>
       <RelatedShareSelector
+        v-if="!expense"
         v-model="relatedShare"
         :connect-id="connect.id"
         :sender-id="senderId"
@@ -166,7 +190,7 @@ const { t } = useTranslation()
         @rate="quote = $event"
       />
       <UiText v-if="allocation">
-        {{ t('Remaining share') }} · {{ formatMoney(allocation.remaining, target, locale) }}.
+        {{ expense ? t('Still available to credit') : t('Remaining share') }} · {{ formatMoney(allocation.remaining, target, locale) }}.
         {{ t('Overpayment') }} · {{ formatMoney(allocation.excess, currency, locale) }}.
       </UiText>
       <UiField>
@@ -207,12 +231,12 @@ const { t } = useTranslation()
       {{ pending ? t('Saving payment…') : uncertain ? t('Retry same payment') : t('Record payment') }}
     </UiButton>
     <UiButton
-      v-if="error?.code === 'INACTIVE_USER' && !uncertain"
+      v-if="!uncertain && (error?.code === 'INACTIVE_USER' || (expense && error?.code === 'VALIDATION_ERROR'))"
       variant="secondary"
       :disabled="pending"
       @click="emit('reload')"
     >
-      {{ t('Reload connection') }}
+      {{ expense ? t('Reload expense') : t('Reload connection') }}
     </UiButton>
   </UiCard>
 </template>

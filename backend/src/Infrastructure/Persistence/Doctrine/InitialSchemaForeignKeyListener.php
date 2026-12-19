@@ -24,6 +24,8 @@ final class InitialSchemaForeignKeyListener
             ['receipt_upload', 'debt_id', 'fk_receipt_debt', 'debt'],
             ['debt', 'payer_id', 'fk_debt_payer', 'app_user'],
             ['debt', 'created_by_id', 'fk_debt_author', 'app_user'],
+            ['debt_payers', 'debt_id', 'fk_debt_payers_debt', 'debt'],
+            ['debt_payers', 'user_id', 'fk_debt_payers_user', 'app_user'],
             ['debt_participant', 'debt_id', 'fk_debt_participant_debt', 'debt'],
             ['debt_participant', 'user_id', 'fk_debt_participant_user', 'app_user'],
             ['transfer', 'connect_id', 'fk_transfer_connect', 'connect'],
@@ -32,6 +34,7 @@ final class InitialSchemaForeignKeyListener
             ['transfer', 'created_by_id', 'fk_transfer_author', 'app_user'],
             ['transfer', 'debt_id', 'fk_transfer_debt', 'debt'],
             ['transfer', 'debt_participant_id', 'fk_transfer_participant', 'debt_participant'],
+            ['transfer', 'related_debt_id', 'fk_transfer_related_debt', 'debt'],
             ['transfer', 'related_transfer_id', 'fk_transfer_related', 'transfer'],
         ] as [$tableName, $column, $name, $target]) {
             if ($schema->hasTable($tableName) && $schema->hasTable($target)) {
