@@ -5,9 +5,6 @@ declare(strict_types=1);
 namespace App\Tests\Debts\Adapter\Http;
 
 use App\Connects\Domain\CanonicalPair;
-use App\Debts\Adapter\Persistence\Doctrine\DoctrineDebtRepository;
-use App\Debts\Adapter\Persistence\Doctrine\DoctrineMergeExpenseRepository;
-use App\Debts\Application\MergeExpenses;
 use App\IdentityAccess\Application\Port\AccessTokenIssuerPort;
 use App\Infrastructure\Persistence\Doctrine\DoctrineMergeLedger;
 use DateTimeImmutable;
@@ -60,6 +57,195 @@ final class FinancialHttpTest extends WebTestCase
         if ($this->db->isTransactionActive()) {
             $this->db->rollBack();
         } parent::tearDown();
+    }
+
+    /** @return array<string,mixed> */
+    private function groupExpense(int $first, int $second, int $count = 3): array
+    {
+        return [
+            'title' => 'Dinner', 'description' => null, 'currency' => 'EUR', 'totalAmount' => $first + $second,
+            'payers' => [['userId' => $this->users[0], 'amount' => $first], ['userId' => $this->users[1], 'amount' => $second]],
+            'participantIds' => array_slice($this->users, 0, $count),
+        ];
+    }
+
+    /** @param array<string,mixed> $input */
+    private function saveGroupExpense(array $input): string
+    {
+        $key = Uuid::v4()->toRfc4122();
+        $this->request('POST', '/api/v1/debts', 0, $input, $key);
+        self::assertResponseStatusCodeSame(201);
+        $id = $this->body()['id'];
+        $this->request('POST', '/api/v1/debts', 0, $input, $key);
+        self::assertResponseStatusCodeSame(201);
+        self::assertSame($id, $this->body()['id']);
+
+        return $id;
+    }
+
+    /** @return array<string,int> */
+    private function pendingAmounts(string $debtId, int $viewer): array
+    {
+        $this->request('GET', '/api/v1/debts/'.$debtId, $viewer);
+        self::assertResponseIsSuccessful();
+        $map = [];
+        foreach ($this->body()['obligations'] as $row) {
+            if ($row['remainingAmount'] > 0) {
+                $key = $row['debtorId'].'/'.$row['creditorId'];
+                self::assertArrayNotHasKey($key, $map);
+                $map[$key] = $row['remainingAmount'];
+            }
+        }
+
+        return $map;
+    }
+
+    private function payGroupExpense(string $debtId, int $sender, int $receiver, int $amount): string
+    {
+        $this->request('GET', '/api/v1/debts/'.$debtId, $sender);
+        self::assertResponseIsSuccessful();
+        $payer = array_values(array_filter($this->body()['payers'], fn (array $p): bool => $p['user']['id'] === $this->users[$receiver]))[0];
+        $path = '/api/v1/connects/'.$payer['connectId'].'/transfers';
+        $payment = ['relatedDebtId' => $debtId, 'senderId' => $this->users[$sender], 'receiverId' => $this->users[$receiver], 'currency' => 'EUR', 'amount' => $amount];
+        $key = Uuid::v4()->toRfc4122();
+        $this->request('POST', $path, $sender, $payment, $key);
+        self::assertResponseStatusCodeSame(201);
+        $id = $this->body()['id'];
+        self::assertSame($debtId, $this->body()['relatedDebtId']);
+        $this->request('POST', $path, $sender, $payment, $key);
+        self::assertResponseStatusCodeSame(201);
+        self::assertSame($id, $this->body()['id']);
+
+        return $id;
+    }
+
+    public function testMultiplePayersPreservePaymentAndExcessAfterContributionChange(): void
+    {
+        [$a, $b, $v] = $this->users;
+        $id = $this->saveGroupExpense($this->groupExpense(7000, 5000));
+        self::assertEquals([$v.'/'.$a => 3000, $v.'/'.$b => 1000], $this->pendingAmounts($id, 2));
+        $payment = $this->payGroupExpense($id, 2, 0, 3000);
+        $this->request('PUT', '/api/v1/debts/'.$id, 0, $this->groupExpense(6000, 6000), etag: '"1"');
+        self::assertResponseIsSuccessful();
+        self::assertSame([$v.'/'.$b => 2000], $this->pendingAmounts($id, 2));
+        $this->request('GET', '/api/v1/transfers/'.$payment, 2);
+        self::assertSame(3000, $this->body()['amount']);
+        self::assertSame(1000, $this->body()['excessAmount']);
+        $this->request('GET', '/api/v1/connects/'.$this->body()['connectId'], 2);
+        self::assertSame(1000, $this->body()['balanceAmount']);
+    }
+
+    public function testMultiplePayersRedirectOneRealPaymentAndUndoIt(): void
+    {
+        [$a, $b, $v, $g] = $this->users;
+        $this->addConnection($a, $g);
+        $id = $this->saveGroupExpense($this->groupExpense(4000, 4000, 4));
+        $old = $this->pendingAmounts($id, 2);
+        self::assertCount(2, $old);
+        $receiver = isset($old[$v.'/'.$a]) ? 1 : 0;
+        $other = $this->users[1 - $receiver];
+        self::assertEquals([$v.'/'.$other => 2000, $g.'/'.$this->users[$receiver] => 2000], $old);
+        $payment = $this->payGroupExpense($id, 2, $receiver, 2000);
+        self::assertSame([$g.'/'.$other => 2000], $this->pendingAmounts($id, 3));
+        self::assertSame(1, (int) $this->db->fetchOne("SELECT COUNT(*) FROM transfer WHERE related_debt_id = ? AND type = 'MANUAL'", [$id]));
+        $this->request('DELETE', '/api/v1/transfers/'.$payment, 2, etag: '"1"');
+        self::assertResponseIsSuccessful();
+        self::assertEquals($old, $this->pendingAmounts($id, 2));
+    }
+
+    public function testMultiplePayersSplitRoundingClosesBothSides(): void
+    {
+        [$a, $b, $v] = $this->users;
+        foreach ([[500, 167], [502, 168]] as [$contribution, $due]) {
+            $id = $this->saveGroupExpense($this->groupExpense($contribution, $contribution));
+            self::assertEquals([$v.'/'.$a => $due, $v.'/'.$b => $due], $this->pendingAmounts($id, 2));
+            $this->payGroupExpense($id, 2, 0, $due);
+            $this->payGroupExpense($id, 2, 1, $due);
+            self::assertSame([], $this->pendingAmounts($id, 2));
+            $this->request('GET', '/api/v1/transfers/balance-summary', 2);
+            self::assertSame(0, $this->body()['totalOwedAmount']);
+            self::assertSame(0, $this->body()['totalReceivableAmount']);
+        }
+    }
+
+    public function testMultiplePayersReplaceNonParticipantWithPhotosAfterRepayment(): void
+    {
+        [$a, $b, $v, $g] = $this->users;
+        $this->addConnection($a, $g);
+        $photo = 'data:image/png;base64,'.base64_encode((string) file_get_contents(__DIR__.'/../../receipts/coffee-1.png'));
+        $this->request('POST', '/api/v1/debts/receipt-uploads', 0, ['photos' => [$photo]], Uuid::v4()->toRfc4122());
+        $cmd = $this->groupExpense(6000, 3000);
+        $cmd['participantIds'] = [$a, $v];
+        $cmd['receipt'] = ['uploadId' => $this->body()['id'], 'lines' => [
+            ['name' => 'Tickets', 'amount' => 9000, 'quantity' => '2', 'unitPrice' => 4500, 'assignments' => [$a => null, $v => null]],
+        ], 'discount' => 0, 'remainder' => []];
+        $id = $this->saveGroupExpense($cmd);
+        $path = '/api/v1/debts/'.$id;
+        self::assertEquals([$v.'/'.$a => 1500, $v.'/'.$b => 3000], $this->pendingAmounts($id, 1));
+        foreach ($this->body()['obligations'] as $row) {
+            if ($row['creditorId'] === $a) {
+                self::assertNull($row['transferId']);
+                self::assertNull($row['connectId']);
+            }
+        }
+        $this->request('GET', $path.'/photos/1', 1);
+        self::assertResponseIsSuccessful();
+        $this->request('GET', $path.'/photos/1', 3);
+        self::assertResponseStatusCodeSame(404);
+        $payment = $this->payGroupExpense($id, 2, 1, 3000);
+        $cmd['payers'][1]['userId'] = $g;
+        $this->request('PUT', $path, 0, $cmd, etag: '"1"');
+        self::assertResponseIsSuccessful();
+        self::assertEquals([$v.'/'.$a => 1500, $v.'/'.$g => 3000], $this->pendingAmounts($id, 3));
+        $this->request('GET', $path.'/photos/1', 3);
+        self::assertResponseIsSuccessful();
+        $this->request('GET', $path.'/photos/1', 1);
+        self::assertResponseStatusCodeSame(404);
+        $this->request('GET', $path, 1);
+        self::assertResponseStatusCodeSame(404);
+        $this->request('GET', '/api/v1/transfers/'.$payment, 1);
+        self::assertResponseIsSuccessful();
+        self::assertSame(3000, $this->body()['amount']);
+        self::assertFalse($this->body()['debtReference']['isAccessible']);
+        $this->request('GET', '/api/v1/connects/'.$this->body()['connectId'], 1);
+        self::assertSame(-3000, $this->body()['balanceAmount']);
+    }
+
+    public function testMultiplePayersMayMatchSharesAndSwitchWhoOwesWithoutDuplicating(): void
+    {
+        [$a, $b] = $this->users;
+        $id = $this->saveGroupExpense($this->groupExpense(3000, 3000, 2));
+        self::assertSame([], $this->pendingAmounts($id, 1));
+        self::assertSame([], $this->body()['obligations']);
+        $path = '/api/v1/debts/'.$id;
+        foreach ([[1000, 9000, $a, $b], [9000, 1000, $b, $a]] as $index => [$first, $second, $from, $to]) {
+            $cmd = $this->groupExpense($first, $second, 2);
+            $this->request('PUT', $path, 0, $cmd, etag: '"'.($index + 1).'"');
+            self::assertResponseIsSuccessful();
+            self::assertSame([$from.'/'.$to => 4000], $this->pendingAmounts($id, 0));
+            $transfer = $this->body()['obligations'][0]['transferId'];
+            $this->request('PUT', $path, 0, $cmd, etag: '"'.($index + 2).'"');
+            self::assertResponseIsSuccessful();
+            self::assertSame($index + 2, $this->body()['version']);
+            self::assertSame($transfer, $this->body()['obligations'][0]['transferId']);
+        }
+    }
+
+    public function testMultiplePayersMergeCreditsAndSharesWithoutSelfPayment(): void
+    {
+        [$a, $b, $v] = $this->users;
+        $id = $this->saveGroupExpense($this->groupExpense(7000, 5000));
+        $payment = $this->payGroupExpense($id, 2, 1, 1000);
+        $merge = self::getContainer()->get('test.merge_expenses');
+        $affected = $merge->apply($a, $b);
+        (new DoctrineMergeLedger($this->db))->apply($a, $b, new DateTimeImmutable());
+        $merge->reallocate($affected);
+        self::assertSame([$v.'/'.$a => 3000], $this->pendingAmounts($id, 2));
+        self::assertSame([12000], array_column($this->body()['payers'], 'amount'));
+        $this->request('GET', '/api/v1/transfers/'.$payment, 2);
+        self::assertResponseIsSuccessful();
+        self::assertSame(1000, $this->body()['creditedAmount']);
+        self::assertSame($a, $this->body()['receiver']['id']);
     }
 
     public function testExtendedSplitsPersistOriginalInputsAndReplayWithoutDuplicateTransfers(): void
@@ -541,7 +727,7 @@ final class FinancialHttpTest extends WebTestCase
         $manual = $this->addManualTransfer($source, $joined, $payer, 500);
         $this->db->update('transfer', ['related_transfer_id' => $shares[$joined]], ['id' => $manual]);
 
-        (new MergeExpenses(new DoctrineDebtRepository($this->db), new DoctrineMergeExpenseRepository($this->db, self::getContainer()->get(\App\Transfers\Application\Api\ReconcileShare::class))))->apply($primary, $joined);
+        self::getContainer()->get('test.merge_expenses')->apply($primary, $joined);
         (new DoctrineMergeLedger($this->db))->apply($primary, $joined, new DateTimeImmutable());
 
         $this->request('GET', '/api/v1/transfers/'.$manual, 2);
@@ -575,7 +761,7 @@ final class FinancialHttpTest extends WebTestCase
         $debt = $this->create();
         $id = $debt['id'];
         self::assertIsString($id);
-        $merge = new MergeExpenses(new DoctrineDebtRepository($this->db), new DoctrineMergeExpenseRepository($this->db, self::getContainer()->get(\App\Transfers\Application\Api\ReconcileShare::class)));
+        $merge = self::getContainer()->get('test.merge_expenses');
         $merge->apply($this->users[1], $this->users[2]);
 
         $this->request('GET', '/api/v1/debts/'.$id);

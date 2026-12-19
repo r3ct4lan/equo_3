@@ -6,8 +6,8 @@ namespace App\Tests\Integration\Persistence;
 
 use App\Debts\Adapter\Persistence\Doctrine\Record\DebtParticipantRecord;
 use App\Debts\Adapter\Persistence\Doctrine\Record\DebtRecord;
-use App\Transfers\Adapter\Persistence\Doctrine\Record\TransferRecord;
 use App\IdentityAccess\Adapter\Persistence\Doctrine\DoctrineAccountMergeSnapshot;
+use App\Transfers\Adapter\Persistence\Doctrine\Record\TransferRecord;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\DriverException;

@@ -43,8 +43,9 @@ final readonly class ConfirmAccountMerge
 
             $this->storage->lockTelegramIdentities($preview);
             $now = $this->clock->now();
-            $this->expenses->apply($userId, $joined);
+            $affected = $this->expenses->apply($userId, $joined);
             $this->ledger->apply($userId, $joined, $now);
+            $this->expenses->reallocate($affected);
             $this->credentials->revokeOtherSessions($joined, null, $now);
             if ('replace_telegram' === $preview->mode) {
                 $this->credentials->revokeOtherSessions($userId, $sessionId, $now);
