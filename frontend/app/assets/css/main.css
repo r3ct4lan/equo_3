@@ -477,6 +477,18 @@ nav {
   text-align: end;
 }
 
+.expense-payers .people-picker__person {
+  flex-wrap: wrap;
+}
+
+.expense-payers .people-picker__row-actions {
+  margin-inline-start: auto;
+}
+
+.expense-payers .expense-split-entry {
+  inline-size: calc(var(--expense-split-exact-width) + var(--space-8));
+}
+
 .receipt-gallery {
   display: flex;
   flex-wrap: wrap;

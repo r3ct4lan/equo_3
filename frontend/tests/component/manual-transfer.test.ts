@@ -276,6 +276,26 @@ describe('manual payment correction components', () => {
     wrapper.unmount()
   })
 
+  it.each([true, false])('edits a payment linked to an expense, detach=%s', async (detach) => {
+    const historical = {
+      ...transfer, type: 'MANUAL' as const, relatedDebtId: 'd1', currency: 'EUR', settlementRate: '100', shareCurrency: 'RSD',
+      shareRemainingAmount: 0, availableBeforePayment: 50000, creditedAmount: 50000,
+      debtReference: { id: 'd1', isAccessible: false }
+    }
+    const wrapper = await mountSuspended(ManageManualTransfer, { props: { transfer: historical, etag: '"7"' } })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    await wrapper.get('#edit-payment-amount').setValue('8')
+    expect(wrapper.text()).toContain('Overpayment · €3.00')
+    expect(wrapper.text()).toContain('Related expense unavailable')
+    if (detach) await wrapper.findAll('button').find(button => button.text() === 'Unlink expense')!.trigger('click')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(auth.protectedRequest).toHaveBeenCalledWith('/v1/transfers/manual', expect.objectContaining({
+      body: { senderId: 'other', receiverId: 'self', amount: 800, ...(detach ? { relatedDebtId: null } : {}) }
+    }))
+  })
+
   it('can clear an existing historical share link while editing', async () => {
     config.global.stubs.RelatedShareSelector = false
     const historical = { ...transfer, relatedTransferId: 'old-share' }

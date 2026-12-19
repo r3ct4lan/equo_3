@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { formatDate, formatPeople } from '~/utils/locale'
 import type { LinkTo } from '~/types/ui'
+import type { ExpensePayer } from '~/types/finance'
 import { formatMoney } from '~/utils/money'
 
 const { locale } = useLocale()
@@ -14,6 +15,7 @@ const props = defineProps<{
   viewerCurrency?: string
   equivalentAmount?: number | null
   payerName: string
+  payers?: ExpensePayer[]
   createdAt: string
   isDeleted?: boolean
   payerInactive?: boolean
@@ -56,7 +58,17 @@ const showOriginal = computed(() => props.viewerCurrency && props.viewerCurrency
       as="span"
       variant="caption"
     >
-      {{ t('Paid by') }} {{ payerName }}
+      {{ t('Paid by') }}
+      <template v-if="payers">
+        <span
+          v-for="(payer, index) in payers"
+          :key="payer.user.id"
+          class="wrap-anywhere"
+        >{{ index ? ', ' : '' }}{{ payer.user.name }}{{ payer.user.isActive ? '' : t(' (inactive)') }} · {{ formatMoney(payer.amount, currency, locale) }}</span>
+      </template>
+      <template v-else>
+        {{ payerName }}
+      </template>
     </UiText>
     <UiText
       v-if="split"
@@ -75,7 +87,7 @@ const showOriginal = computed(() => props.viewerCurrency && props.viewerCurrency
       {{ t('Removed') }}
     </UiText>
     <UiText
-      v-if="payerInactive"
+      v-if="payerInactive && !payers"
       as="span"
       variant="caption"
     >

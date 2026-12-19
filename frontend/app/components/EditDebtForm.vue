@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { createReusableTemplate } from '@vueuse/core'
-import type { BriefUser, DebtView } from '~/types/finance'
+import type { BriefUser, DebtView, UpdateDebtBody } from '~/types/finance'
+import { contributionCommand, resolveContributions, type PayerDraft } from '~/utils/expense-payers'
 import { updateDebtCommand, validDebtEtag } from '~/utils/debt-update'
 import { formatMoney, moneyInput, currencyDigits, parseMinorUnits, splitShare } from '~/utils/money'
 import { toApiClientError, type ApiClientError } from '~/utils/api-error'
@@ -28,8 +29,15 @@ const splitMethod = ref<ExpenseSplitMethod>('equal')
 const splitInputs = ref<SplitInputs>({})
 const splitMethodId = useId()
 const weightedMethod = computed(() => isWeightedSplit(splitMethod.value) ? splitMethod.value : null)
-const fixedPeople = computed(() => values.includePayerInSplit ? [props.debt.payer] : [])
+const contributions = ref<PayerDraft[] | null>(null)
+const total = computed(() => parseMinorUnits(amount.value, currency.value))
+const resolved = computed(() => resolveContributions(total.value, contributions.value ?? [], currency.value))
+const fixedPeople = computed(() => !contributions.value && values.includePayerInSplit ? [props.debt.payer] : [])
 const splitPeople = computed(() => [...fixedPeople.value, ...people.value])
+function editPayers() {
+  if (!receipt.value) people.value = splitPeople.value
+  contributions.value = [{ user: props.debt.payer, input: '' }]
+}
 function changeSplitMethod(method: string) {
   if ((method !== 'equal' && !isWeightedSplit(method)) || method === splitMethod.value) return
   splitMethod.value = method
@@ -54,7 +62,7 @@ const ordinarySplit = computed(() => {
   const method = weightedMethod.value
   if (!method) return null
   const assigned = resolveSplit(method, parseMinorUnits(amount.value, currency.value), splitPeople.value.map(person => person.id), splitInputs.value, currency.value, false).values
-  if (!assigned || !Object.entries(assigned).some(([id, share]) => id !== props.debt.payer.id && (share > 0 || id === props.debt.createdBy.id))) return null
+  if (!assigned || (!contributions.value && !Object.entries(assigned).some(([id, share]) => id !== props.debt.payer.id && (share > 0 || id === props.debt.createdBy.id)))) return null
   return { method, values: assigned }
 })
 const originalOrdinaryShares = computed(() => ordinarySplit.value && !splitChanged.value && sameSplit(ordinarySplit.value, props.debt.split)
@@ -69,16 +77,18 @@ watch(people, (selected) => {
   if (!receipt.value) values.participantIds = selected.map(person => person.id)
 })
 const splitChanged = computed(() => {
-  const original = props.debt.participants.filter(participant => !participant.isPayer).map(participant => participant.user.id)
-  const { participantIds, includePayerInSplit } = split.value
+  const original = props.debt.participants.map(participant => participant.user.id)
+  const participantIds = allocation.value ? Object.keys(allocation.value.shares) : splitPeople.value.map(person => person.id)
+  const author = props.debt.createdBy.id
+  const authorPaid = contributions.value ? contributions.value.some(row => row.user.id === author) : props.debt.payer.id === author
+  if (allocation.value && !authorPaid && !participantIds.includes(author)) participantIds.push(author)
   return splitMethod.value !== (props.debt.split?.method ?? 'equal')
-    || parseMinorUnits(amount.value, currency.value) !== props.debt.totalAmount
-    || includePayerInSplit !== props.debt.includePayerInSplit
+    || total.value !== props.debt.totalAmount
     || participantIds.length !== original.length
     || participantIds.some(id => !original.includes(id))
 })
 const share = computed(() => splitChanged.value
-  ? splitShare(parseMinorUnits(amount.value, currency.value) ?? 0, values.participantIds.length + (values.includePayerInSplit ? 1 : 0))
+  ? splitShare(total.value ?? 0, splitPeople.value.length)
   : props.debt.shareAmount)
 const savedShares = computed(() => {
   if (!props.debt.receipt || !allocation.value || splitChanged.value) return undefined
@@ -94,13 +104,18 @@ const message = computed(() => {
   if (error.value && (error.value.status === null || error.value.status >= 500)) return 'The result is not confirmed. Reload the expense and review its current values before saving again.'
   if (['DEBT_FROZEN', 'DEBT_DELETED', 'DEBT_NOT_AVAILABLE', 'FORBIDDEN'].includes(error.value?.code ?? '')) return 'This expense can no longer be edited. Reload it to check its current state.'
   if (error.value?.code === 'INACTIVE_USER' || error.value?.code === 'INVALID_PARTICIPANT') return 'A selected person is unavailable. Remove them and review your selections.'
+  if (invalid.value && contributions.value) return 'Enter a title and a positive amount. Choose who shares the expense. Include yourself and at least one other person as payers or participants.'
   if (invalid.value || error.value?.code === 'VALIDATION_ERROR') return 'Enter a title, a positive amount and the people sharing the expense.'
   return error.value ? 'The changes could not be saved. Check your session and try again.' : null
 })
 async function submit(): Promise<void> {
   const viewer = state.value.user?.id
-  if (!viewer || state.value.status !== 'authenticated' || pending.value || blocked.value || !validDebtEtag(props.etag)) return
-  const command = updateDebtCommand(props.debt, { ...values, ...split.value, amount: amount.value }, viewer)
+  if (!viewer || state.value.status !== 'authenticated' || pending.value || blocked.value || !validDebtEtag(props.etag)
+    || !props.debt.canEdit || props.debt.isDeleted || props.debt.createdBy.id !== viewer) return
+  const command: UpdateDebtBody | null = contributions.value
+    ? contributionCommand(values, total.value, resolved.value.payers, allocation.value ? Object.keys(allocation.value.shares) : values.participantIds,
+        viewer, ordinarySplit.value?.values, !!allocation.value)
+    : updateDebtCommand(props.debt, { ...values, ...split.value, amount: amount.value }, viewer)
   invalid.value = !command
   if (!command || (receipt.value && !allocation.value) || (weightedMethod.value && !ordinarySplit.value)) return
   if (allocation.value) command.receipt = allocation.value.receipt
@@ -131,6 +146,7 @@ function clear(): void {
   splitMethod.value = 'equal'
   splitInputs.value = {}
   people.value = []
+  contributions.value = null
   values.title = ''
   values.description = ''
   values.amount = ''
@@ -147,7 +163,7 @@ function reset(): void {
   values.title = props.debt.title
   values.description = props.debt.description ?? ''
   values.amount = moneyInput(props.debt.totalAmount, props.debt.currency)
-  values.participantIds = props.debt.participants.filter(p => !p.isPayer).map(p => p.user.id)
+  contributions.value = props.debt.payers?.map(row => ({ user: row.user, input: moneyInput(row.amount, currency.value) })) ?? null
   values.includePayerInSplit = props.debt.includePayerInSplit
   const originalSplit = props.debt.split
   if (originalSplit) {
@@ -157,7 +173,7 @@ function reset(): void {
   receipt.value = props.debt.receipt ? editReceipt(props.debt.receipt, currency.value) : null
   blocked.value = false
   invalid.value = false
-  people.value = props.debt.participants.filter(p => receipt.value || !p.isPayer).map(p => p.user)
+  people.value = props.debt.participants.filter(p => contributions.value || receipt.value || !p.isPayer).map(p => p.user)
 }
 watch([() => state.value.status, () => state.value.user?.id, () => props.debt.id, () => props.debt.version, () => props.etag], reset)
 onMounted(reset)
@@ -179,7 +195,6 @@ const { t } = useTranslation()
     >
       {{ t('Change expense') }}
     </UiText>
-    <UiText>{{ t('Paid by') }} {{ debt.payer.name }}. {{ t('The payer cannot be changed.') }}</UiText>
     <FormErrorSummary
       :message="message"
       :request-id="error?.requestId"
@@ -258,11 +273,11 @@ const { t } = useTranslation()
         :label="t('Share with')"
         :disabled="pending || blocked"
         :debt-id="debt.id"
-        :exclude-ids="[debt.payer.id]"
-        :locked-ids="debt.createdBy.id === debt.payer.id ? [] : [debt.createdBy.id]"
+        :exclude-ids="contributions ? [] : [debt.payer.id]"
+        :locked-ids="contributions || debt.createdBy.id === debt.payer.id ? [] : [debt.createdBy.id]"
       />
       <label
-        v-if="!receipt"
+        v-if="!receipt && !contributions"
         class="checkbox-label"
       ><UiCheckbox
         v-model="values.includePayerInSplit"
@@ -284,6 +299,26 @@ const { t } = useTranslation()
           <AmountField />
         </template>
       </ReceiptDistribution>
+      <ExpensePayerFields
+        v-if="contributions"
+        v-model="contributions"
+        :result="resolved"
+        :currency="currency"
+        :disabled="pending || blocked"
+        :debt-id="debt.id"
+      />
+      <template v-else>
+        <UiText>{{ t('Paid by') }} {{ debt.payer.name }}</UiText>
+        <UiButton
+          variant="link"
+          data-testid="edit-payers"
+          class="h-auto whitespace-normal"
+          :disabled="pending || blocked"
+          @click="editPayers"
+        >
+          {{ t('Add or change payers') }}
+        </UiButton>
+      </template>
       <UiText v-if="!receipt && !weightedMethod && share">
         {{ t('Each share:') }} {{ formatMoney(share, currency, locale) }}.
         {{ splitChanged ? t('Every current share will be recalculated.') : '' }}
@@ -294,7 +329,7 @@ const { t } = useTranslation()
     </fieldset>
     <UiButton
       type="submit"
-      :disabled="pending || blocked || !validDebtEtag(etag) || (!!receipt && !allocation) || (!!weightedMethod && !ordinarySplit)"
+      :disabled="pending || blocked || !validDebtEtag(etag) || (!!receipt && !allocation) || (!!weightedMethod && !ordinarySplit) || (!!contributions && !resolved.payers)"
       :pending="pending"
     >
       {{ pending ? t('Saving changes…') : t('Save changes') }}

@@ -63,7 +63,7 @@ test('eligible people use all server pages and current active co-participants, a
         }
       }
       return {
-        isDeleted: false, participants: [{
+        isDeleted: false, payers: [{ user: brief('non-participating') }], participants: [{
           user: brief('co')
         }, {
           user: brief('connected')
@@ -71,7 +71,7 @@ test('eligible people use all server pages and current active co-participants, a
       }
     }
   }, brief('self'), () => true)
-  assert.deepEqual(result.map(user => user.id), ['co', 'connected', 'self'])
+  assert.deepEqual(result.map(user => user.id), ['co', 'connected', 'non-participating', 'self'])
   assert.deepEqual(calls, ['/v1/connects', '/v1/connects', '/v1/debts', '/v1/debts/debt'])
 })
 test('eligibility stops before making a request for a changed session', async () => {

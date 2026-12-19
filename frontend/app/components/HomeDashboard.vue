@@ -94,6 +94,7 @@ const { t } = useTranslation()
             :viewer-currency="expense.viewerCurrency"
             :equivalent-amount="expense.equivalentAmount"
             :payer-name="expense.payer.name"
+            :payers="expense.payers"
             :created-at="expense.createdAt"
           />
         </ol>

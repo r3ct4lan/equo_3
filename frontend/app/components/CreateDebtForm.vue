@@ -17,6 +17,7 @@ import { generateIdempotencyKey } from '~/utils/auth-flow'
 import { expenseSplitOptions, isWeightedSplit, resolveSplit, type ExpenseSplitMethod, type SplitInputs } from '~/utils/expense-split'
 import type { ReceiptDraft, ReceiptJob } from '~/types/receipt'
 import { editableLine, itemizedAmount, prepareReceipt, receiptAmount, receiptDebtMembers } from '~/utils/receipt'
+import { contributionCommand, resolveContributions, type PayerDraft } from '~/utils/expense-payers'
 
 const [DefineAmount, AmountField] = createReusableTemplate()
 const [DefinePayer, PayerField] = createReusableTemplate()
@@ -29,7 +30,7 @@ const ordinarySplit = computed(() => {
   const method = weightedMethod.value
   if (!method) return null
   const assigned = resolveSplit(method, parseMinorUnits(amount.value, currency.value), selectedPeople.value.map(person => person.id), splitInputs.value, currency.value, true).values
-  if (!assigned || !Object.entries(assigned).some(([id, share]) => id !== values.payerId && (share > 0 || id === state.value.user?.id))) return null
+  if (!assigned || (!contributions.value && !Object.entries(assigned).some(([id, share]) => id !== values.payerId && (share > 0 || id === state.value.user?.id)))) return null
   return { method, values: assigned }
 })
 const receipt = ref<ReceiptDraft | null>(null)
@@ -106,6 +107,12 @@ const amount = computed({
 const selectedPeople = ref<BriefUser[]>([])
 const allocation = computed(() => receipt.value ? prepareReceipt(receipt.value, amount.value, currency.value, true) : null)
 const payer = ref<BriefUser[]>([])
+const contributions = ref<PayerDraft[] | null>(null)
+const total = computed(() => byItems.value ? receiptAmount(amount.value, currency.value) : parseMinorUnits(amount.value, currency.value))
+const resolved = computed(() => resolveContributions(total.value, contributions.value ?? [], currency.value))
+function editPayers() {
+  contributions.value = payer.value.map(user => ({ user, input: '' }))
+}
 const pending = ref(false)
 const error = ref<ApiClientError | null>(null)
 const invalid = ref(false)
@@ -123,6 +130,9 @@ const payerOptions = computed(() => {
 })
 const share = computed(() => splitShare(parseMinorUnits(values.amount, currency.value) ?? 0, selectedPeople.value.length))
 const errorMessage = computed(() => {
+  if (invalid.value) return contributions.value
+    ? 'Enter a title and a positive amount. Choose who shares the expense. Include yourself and at least one other person as payers or participants.'
+    : 'Enter a title, a positive amount and at least one participant other than the payer. You must be the payer or a participant.'
   if (error.value?.code === 'EXCHANGE_RATE_UNAVAILABLE') return 'The exchange rate is unavailable. Enter a rate or try again later.'
   if (uncertain.value) return 'The result is not confirmed. Keep this page open and retry the same expense to check it safely.'
   if (error.value?.code === 'INACTIVE_USER' || error.value?.code === 'INVALID_PARTICIPANT') return 'Someone selected is no longer available. Remove them and check the expense.'
@@ -130,21 +140,26 @@ const errorMessage = computed(() => {
   if (error.value?.code === 'IDEMPOTENCY_KEY_REUSED') return 'This expense could not be confirmed. Open your expenses before starting another.'
   return error.value ? 'The expense could not be saved. Check your session and try again.' : null
 })
+function createCommand(viewer: string) {
+  const participantIds = selectedPeople.value.map(person => person.id)
+  const receiptShares = allocation.value?.shares
+  if (contributions.value) {
+    return contributionCommand(values, total.value, resolved.value.payers, receiptShares ? Object.keys(receiptShares) : participantIds,
+      viewer, ordinarySplit.value?.values, !!receiptShares)
+  }
+  if (!byItems.value && !payerOptions.value.some(person => person.id === values.payerId)) return null
+  const split = receiptShares
+    ? receiptDebtMembers(receiptShares, values.payerId, viewer)
+    : { participantIds, includePayerInSplit: participantIds.includes(values.payerId) }
+  const submittedAmount = byItems.value ? moneyInput(total.value ?? 0, currency.value) : amount.value
+  return debtCommand({ ...values, ...split, amount: submittedAmount, currency: currency.value }, viewer)
+}
 async function submit(): Promise<void> {
   const viewer = state.value.user?.id
   if (!viewer || state.value.status !== 'authenticated' || pending.value) return
   if (!attempt && ((byItems.value && (receiptBusy.value || !allocation.value)) || (weightedMethod.value && !ordinarySplit.value))) return
   if (!attempt) {
-    const split = allocation.value
-      ? receiptDebtMembers(allocation.value.shares, values.payerId, viewer)
-      : {
-          participantIds: selectedPeople.value.map(person => person.id),
-          includePayerInSplit: selectedPeople.value.some(person => person.id === values.payerId)
-        }
-    const submittedAmount = byItems.value ? moneyInput(receiptAmount(amount.value, currency.value) ?? 0, currency.value) : amount.value
-    const body = byItems.value || payerOptions.value.some(person => person.id === values.payerId)
-      ? debtCommand({ ...values, ...split, amount: submittedAmount, currency: currency.value }, viewer)
-      : null
+    const body = createCommand(viewer)
     invalid.value = body === null
     if (!body) return
     attempt = {
@@ -204,6 +219,8 @@ watch([() => state.value.status, () => state.value.user?.id], () => {
   manualRate.value = null
   values.title = ''
   values.description = ''
+  contributions.value = null
+  invalid.value = false
   values.participantIds = []
   values.payerId = state.value.user?.id ?? ''
   const self = state.value.user
@@ -221,13 +238,31 @@ const { t } = useTranslation()
 <template>
   <div class="stack">
     <DefinePayer>
-      <DebtPeoplePicker
-        v-model="payer"
-        :label="t('Who paid?')"
+      <ExpensePayerFields
+        v-if="contributions"
+        v-model="contributions"
+        :result="resolved"
+        :currency="currency"
         :disabled="pending || uncertain"
-        :choices="byItems ? undefined : payerOptions"
-        single
       />
+      <template v-else>
+        <DebtPeoplePicker
+          v-model="payer"
+          :label="t('Who paid?')"
+          :disabled="pending || uncertain"
+          :choices="byItems ? undefined : payerOptions"
+          single
+        />
+        <UiButton
+          variant="link"
+          data-testid="edit-payers"
+          class="h-auto whitespace-normal"
+          :disabled="pending || uncertain"
+          @click="editPayers"
+        >
+          {{ t('Add or change payers') }}
+        </UiButton>
+      </template>
     </DefinePayer>
     <DefineAmount>
       <CurrencySelect
@@ -271,7 +306,7 @@ const { t } = useTranslation()
       @submit.prevent="submit"
     >
       <FormErrorSummary
-        :message="invalid ? 'Enter a title, a positive amount and at least one participant other than the payer. You must be the payer or a participant.' : errorMessage"
+        :message="errorMessage"
         :request-id="error?.requestId"
       />
       <fieldset
@@ -357,7 +392,7 @@ const { t } = useTranslation()
       </fieldset>
       <UiButton
         type="submit"
-        :disabled="pending || (!uncertain && ((byItems && (receiptBusy || !allocation)) || (!!weightedMethod && !ordinarySplit)))"
+        :disabled="pending || (!uncertain && ((byItems && (receiptBusy || !allocation)) || (!!weightedMethod && !ordinarySplit) || (!!contributions && !resolved.payers)))"
         :pending="pending"
       >
         {{ pending ? t('Saving expense…') : uncertain ? t('Retry same expense') : t('Create expense') }}

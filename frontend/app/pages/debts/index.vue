@@ -50,6 +50,7 @@ const { t } = useTranslation()
           :viewer-currency="debt.viewerCurrency"
           :equivalent-amount="debt.equivalentAmount"
           :payer-name="debt.payer.name"
+          :payers="debt.payers"
           :created-at="debt.createdAt"
           :is-deleted="debt.isDeleted"
           :payer-inactive="!debt.payer.isActive"
