@@ -47,11 +47,6 @@ final readonly class CreateDebt
             if ($command->includePayerInSplit) {
                 $users[] = $command->payerId;
             }
-            $amounts = null;
-            if (null !== $command->receipt) {
-                $amounts = $this->allocation->shares($command->receipt, $command->totalAmount, $users);
-                $users = array_values(array_filter($users, static fn (string $id): bool => $id === $authorId || isset($amounts[$id])));
-            }
             $ids = array_values(array_unique([$authorId, ...array_keys($paid), ...$users]));
             sort($ids, SORT_STRING);
             $profileCurrency = 'EUR';
@@ -61,12 +56,17 @@ final readonly class CreateDebt
                     $profileCurrency = $account->currency;
                 }
                 $eligible = $id === $authorId || $this->connects->exists($authorId, $id) || $this->repository->isCoParticipant($authorId, $id);
-                if (!$eligible || null === $account) {
+                if (!$eligible || null === $account || !$account->canJoinDebtBy($authorId)) {
                     throw new ApplicationFailure(ApplicationFailureCode::InvalidParticipant);
                 }
                 if (!$account->isActive) {
                     throw new ApplicationFailure(ApplicationFailureCode::InactiveUser);
                 }
+            }
+            $amounts = null;
+            if (null !== $command->receipt) {
+                $amounts = $this->allocation->shares($command->receipt, $command->totalAmount, $users);
+                $users = array_values(array_filter($users, static fn (string $id): bool => $id === $authorId || isset($amounts[$id])));
             }
             $split = $command->split;
             if (null !== $split) {

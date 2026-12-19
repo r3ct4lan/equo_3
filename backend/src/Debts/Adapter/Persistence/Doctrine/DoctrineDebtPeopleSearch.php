@@ -19,9 +19,9 @@ final readonly class DoctrineDebtPeopleSearch implements DebtPeopleSearchPort
         $pattern = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $query).'%';
         $sql = <<<'SQL'
             WITH candidates AS (
-              SELECT u.id, u.name, u.is_active,
+              SELECT u.id, u.name, u.is_active, u.guest_owner_id,
                 EXISTS (SELECT 1 FROM connect c WHERE NOT c.hidden_by_merge AND ((c.first_user_id=:viewer AND c.second_user_id=u.id) OR (c.second_user_id=:viewer AND c.first_user_id=u.id))) AS connected,
-                u.email
+                CASE WHEN u.guest_owner_id IS NULL THEN u.email END AS email
               FROM app_user u
               WHERE u.id=:viewer OR (u.is_active=true AND (
                 EXISTS (SELECT 1 FROM connect c WHERE NOT c.hidden_by_merge AND ((c.first_user_id=:viewer AND c.second_user_id=u.id) OR (c.second_user_id=:viewer AND c.first_user_id=u.id))) OR
@@ -34,9 +34,11 @@ final readonly class DoctrineDebtPeopleSearch implements DebtPeopleSearchPort
                      WHERE current_payer.debt_id=CAST(:debt AS uuid) AND current_payer.user_id=u.id
                  ))
             )
-            SELECT id, name, is_active, CASE WHEN connected THEN email ELSE NULL END AS visible_email, lower(name) AS sort_name
+            SELECT id, name, is_active, guest_owner_id IS NOT NULL AS is_guest,
+                   CASE WHEN connected THEN email ELSE NULL END AS visible_email, lower(name) AS sort_name
             FROM candidates
-            WHERE (lower(name) LIKE lower(:pattern) ESCAPE E'\\' OR (connected AND lower(email) LIKE lower(:pattern) ESCAPE E'\\'))
+            WHERE (guest_owner_id IS NULL OR guest_owner_id = :viewer)
+              AND (lower(name) LIKE lower(:pattern) ESCAPE E'\\' OR (connected AND lower(email) LIKE lower(:pattern) ESCAPE E'\\'))
             SQL;
         $params = ['viewer' => $viewerId, 'debt' => $debtId, 'pattern' => $pattern];
         $types = [];
@@ -57,6 +59,7 @@ final readonly class DoctrineDebtPeopleSearch implements DebtPeopleSearchPort
 
         return array_map(static fn (array $row): array => [
             'id' => (string) $row['id'], 'name' => (string) $row['name'], 'isActive' => (bool) $row['is_active'],
+            'isGuest' => (bool) $row['is_guest'],
             'email' => null === $row['visible_email'] ? null : (string) $row['visible_email'],
             'sortName' => (string) $row['sort_name'],
         ], $this->db->fetchAllAssociative($sql, $params, $types));

@@ -16,7 +16,7 @@ final readonly class DebtPeopleSearch
     {
     }
 
-    /** @return array{items:list<array{id:string,name:string,isActive:bool,email:?string}>,pagination:array{nextCursor:?string,hasMore:bool}} */
+    /** @return array{items:list<array{id:string,name:string,isActive:bool,isGuest?:true,email:?string}>,pagination:array{nextCursor:?string,hasMore:bool}} */
     public function page(string $viewer, string $query, ?string $debtId, ?string $cursor, ?string $ids = null): array
     {
         $query = trim($query);
@@ -62,7 +62,14 @@ final readonly class DebtPeopleSearch
         }
         $last = $rows[count($rows) - 1] ?? null;
         $next = $hasMore && null !== $last ? rtrim(strtr(base64_encode(json_encode(['name' => $last['sortName'], 'id' => $last['id'], 'binding' => $binding], JSON_THROW_ON_ERROR)), '+/', '-_'), '=') : null;
-        $items = array_map(static fn (array $row): array => ['id' => $row['id'], 'name' => $row['name'], 'isActive' => $row['isActive'], 'email' => $row['email']], $rows);
+        $items = [];
+        foreach ($rows as $row) {
+            $person = ['id' => $row['id'], 'name' => $row['name'], 'isActive' => $row['isActive'], 'email' => $row['email']];
+            if ($row['isGuest']) {
+                $person['isGuest'] = true;
+            }
+            $items[] = $person;
+        }
 
         return ['items' => $items, 'pagination' => ['nextCursor' => $next, 'hasMore' => $hasMore]];
     }

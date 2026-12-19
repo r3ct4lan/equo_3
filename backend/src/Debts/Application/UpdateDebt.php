@@ -47,7 +47,8 @@ final readonly class UpdateDebt
             foreach ($ids as $id) {
                 $account = $this->accounts->find($id, true);
                 $active[$id] = null !== $account && $account->isActive;
-                $eligible[$id] = null !== $account && ($debt->accessibleTo($id) || $this->connects->exists($actorId, $id) || $this->repository->isCoParticipant($actorId, $id));
+                $eligible[$id] = null !== $account && $account->canJoinDebtBy($actorId)
+                    && ($debt->accessibleTo($id) || $this->connects->exists($actorId, $id) || $this->repository->isCoParticipant($actorId, $id));
             }
             $old = $debt->totalAmount;
             if (null !== $command->currency && $command->currency !== $old->currency) {
@@ -71,7 +72,8 @@ final readonly class UpdateDebt
             $amounts = null;
             $receiptChanged = false;
             $split = $command->splitSpecified ? $command->split : $debt->split;
-            if (null !== $split) {
+            // Check all selected people before zero assignments are discarded.
+            if (null !== $split || null !== $receipt) {
                 foreach ($participants as $id) {
                     if (!($eligible[$id] ?? false)) {
                         throw new ApplicationFailure(ApplicationFailureCode::InvalidParticipant);
@@ -80,6 +82,8 @@ final readonly class UpdateDebt
                         throw new ApplicationFailure(ApplicationFailureCode::InactiveUser);
                     }
                 }
+            }
+            if (null !== $split) {
                 $selected = $includePayer ? [...$participants, $debt->payerId] : $participants;
                 $amounts = $this->expenses->shares($split, $money->minorUnits, $selected);
                 $participants = array_values(array_filter($participants, static fn (string $id): bool => $id === $actorId || isset($payers[$id]) || $amounts[$id] > 0));
