@@ -165,6 +165,8 @@ async function createActiveUser(request: APIRequestContext, email = uniqueEmail(
 
 async function registerInactiveUser(request: APIRequestContext, email = uniqueEmail('inactive'), name = 'Inactive E2E User'): Promise<string> {
   const response = await request.post(`${baseUrl}/api/v1/auth/register`, {
+    // On ECONNRESET, replay the same idempotent request. HTTP errors still fail the status assertion.
+    maxRetries: 2,
     headers: {
       'Content-Type': 'application/json',
       'Idempotency-Key': randomUUID(),
