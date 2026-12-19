@@ -31,6 +31,23 @@ final class InvitationRedactionProcessorTest extends TestCase
         self::assertSame('[redacted]', $safe->context['route_parameters']['token']);
     }
 
+    public function testGuestLinksAndConfirmationCodesStayOutOfDiagnostics(): void
+    {
+        $token = 'test_key.'.str_repeat('x', 43);
+        $start = 'guest_'.rtrim(strtr(base64_encode($token), '+/', '-_'), '=');
+        $record = new LogRecord(
+            new DateTimeImmutable(), 'request', Level::Info,
+            '/guest#'.$token.' {"verificationCode":"012345"}',
+            ['nested' => ['verification_code' => '012345'], 'start_param' => $start],
+        );
+
+        $safe = (new InvitationRedactionProcessor())($record);
+        self::assertSame('[redacted]', $safe->context['nested']['verification_code']);
+        foreach ([$token, $start, '012345'] as $secret) {
+            self::assertFalse(str_contains(json_encode($safe->toArray(), JSON_THROW_ON_ERROR), $secret));
+        }
+    }
+
     public function testCredentialCookiesHashesAndCiphertextAreRedactedAtAnyNestingLevel(): void
     {
         $record = new LogRecord(
