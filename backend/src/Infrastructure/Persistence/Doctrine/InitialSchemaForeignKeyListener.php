@@ -16,6 +16,10 @@ final class InitialSchemaForeignKeyListener
         $schema = $event->getSchema();
 
         foreach ([
+            ['app_user', 'guest_owner_id', 'fk_app_user_guest_owner', 'app_user'],
+            ['guest_invitation', 'guest_id', 'fk_guest_invitation_guest', 'app_user'],
+            ['guest_invitation', 'owner_id', 'fk_guest_invitation_owner', 'app_user'],
+            ['guest_invitation', 'claimant_id', 'fk_guest_invitation_claimant', 'app_user'],
             ['connect', 'first_user_id', 'fk_connect_first_user', 'app_user'],
             ['connect', 'second_user_id', 'fk_connect_second_user', 'app_user'],
             ['connect_invitation', 'created_by_id', 'fk_connect_invitation_author', 'app_user'],

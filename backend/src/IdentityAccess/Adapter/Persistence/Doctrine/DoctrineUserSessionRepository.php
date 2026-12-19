@@ -24,7 +24,7 @@ final readonly class DoctrineUserSessionRepository implements UserSessionReposit
     {
         $user = $this->entityManager->find(UserRecord::class, $session->userId);
 
-        if (!$user instanceof UserRecord) {
+        if (!$user instanceof UserRecord || $user->isGuest()) {
             throw new RuntimeException('User session owner was not found.');
         }
 
@@ -50,7 +50,7 @@ final readonly class DoctrineUserSessionRepository implements UserSessionReposit
             ->setLockMode(LockMode::PESSIMISTIC_WRITE)
             ->getOneOrNullResult();
 
-        if (!$record instanceof UserSessionRecord) {
+        if (!$record instanceof UserSessionRecord || $record->user()->isGuest()) {
             return null;
         }
 

@@ -313,3 +313,6 @@ services:
 
     App\Transfers\Application\Port\TransferIdempotencyPort:
         alias: App\Infrastructure\Idempotency\Persistence\Doctrine\DebtIdempotency
+
+    App\IdentityAccess\Application\Port\GuestRepositoryPort:
+        alias: App\IdentityAccess\Adapter\Persistence\Doctrine\DoctrineGuestRepository
