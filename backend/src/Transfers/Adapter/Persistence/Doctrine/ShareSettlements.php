@@ -20,7 +20,7 @@ final readonly class ShareSettlements implements ReconcileShare
     public function settlePayments(string $debtId, DebtObligations $plan, ?string $currency): void
     {
         $payments = $this->db->fetchAllAssociative(<<<'SQL'
-            SELECT id, amount, currency, settlement_rate, sender_id, receiver_id, credited_amount, excess_amount
+            SELECT id, amount, currency, settlement_rate, sender_id, receiver_id, credited_amount, excess_amount, related_transfer_id
             FROM transfer
             WHERE (related_debt_id=:debt OR related_transfer_id IN (SELECT id FROM transfer WHERE debt_id=:debt))
               AND settlement_rate IS NOT NULL AND NOT is_deleted AND NOT hidden_by_merge
@@ -31,7 +31,9 @@ final readonly class ShareSettlements implements ReconcileShare
             $creditor = $row['receiver_id'];
             $credit = 0;
             $excess = null;
-            if (null !== $currency) {
+            // A legacy link to a removed share retains its history but the
+            // payment is standalone. A fully paid share still allows excess.
+            if (null !== $currency && (null === $row['related_transfer_id'] || $plan->hasRoles($debtor, $creditor))) {
                 $allocation = $this->arithmetic->settle((int) $row['amount'], $plan->available($debtor, $creditor), $row['currency'], $currency, $row['settlement_rate']);
                 $credit = $allocation['credited'];
                 $excess = $allocation['excess'];

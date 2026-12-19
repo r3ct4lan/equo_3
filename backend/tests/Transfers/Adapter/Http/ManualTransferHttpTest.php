@@ -653,13 +653,27 @@ final class ManualTransferHttpTest extends WebTestCase
         $this->request('POST', '/api/v1/connects/'.$this->connect().'/transfers', 0, [...$this->command(), 'relatedTransferId' => $share], Uuid::v4()->toRfc4122());
         self::assertResponseStatusCodeSame(201);
         $manualId = $this->body()['id'];
+        self::assertSame(500, $this->body()['creditedAmount']);
+        self::assertSame(200, $this->body()['excessAmount']);
         $this->request('PUT', '/api/v1/debts/'.$debt['id'], 0, ['title' => $debtBody['title'], 'description' => null, 'totalAmount' => 1000, 'participantIds' => [$this->users[2]], 'includePayerInSplit' => false], etag: '"1"');
         self::assertResponseStatusCodeSame(200);
         $this->request('GET', '/api/v1/transfers/'.$manualId, 1);
         self::assertSame($share, $this->body()['relatedTransferId']);
+        self::assertSame(0, $this->body()['creditedAmount']);
+        self::assertNull($this->body()['excessAmount']);
         self::assertStringNotContainsString('Private expense title', json_encode($this->body(), JSON_THROW_ON_ERROR));
         $this->request('GET', '/api/v1/transfers/'.$share, 1);
         self::assertSame(['id' => $debt['id'], 'isAccessible' => false], $this->body()['debtReference']);
+        $this->request('GET', '/api/v1/connects/'.$this->connect(), 1);
+        self::assertSame(700, $this->body()['balanceAmount']);
+
+        unset($debtBody['payerId']);
+        $this->request('PUT', '/api/v1/debts/'.$debt['id'], 0, $debtBody, etag: '"2"');
+        self::assertResponseIsSuccessful();
+        $this->request('GET', '/api/v1/transfers/'.$manualId, 1);
+        self::assertSame($share, $this->body()['relatedTransferId']);
+        self::assertSame(500, $this->body()['creditedAmount']);
+        self::assertSame(200, $this->body()['excessAmount']);
     }
 
     public function testChangingRelatedShareIsVersionedAndInvalidReplacementDoesNotChangeTransfer(): void

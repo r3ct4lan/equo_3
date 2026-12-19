@@ -92,6 +92,12 @@ final class DebtObligations
         return min($this->owed[$debtor] ?? 0, $this->due[$creditor] ?? 0);
     }
 
+    /** A settled role stays present at zero. An excluded role has no entry. */
+    public function hasRoles(string $debtor, string $creditor): bool
+    {
+        return isset($this->owed[$debtor], $this->due[$creditor]);
+    }
+
     public function credit(string $debtor, string $creditor, int $amount): void
     {
         if (0 === $amount) {
