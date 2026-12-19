@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Debts\Adapter\Http;
 
+use App\Debts\Adapter\Persistence\Doctrine\DoctrineReceiptStorage;
 use App\IdentityAccess\Application\Port\AccessTokenIssuerPort;
 use Doctrine\DBAL\Connection;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -104,6 +105,203 @@ final class DebtUpdateHttpTest extends WebTestCase
     private function updateBody(): array
     {
         return ['title' => 'Updated dinner', 'description' => 'New description', 'totalAmount' => 1201, 'participantIds' => [$this->users[1]], 'includePayerInSplit' => false];
+    }
+
+    /** @return array<string,mixed> */
+    private function tickets(): array
+    {
+        [$author, $payer, $vera] = $this->users;
+
+        return [
+            'title' => 'Tickets', 'totalAmount' => 9000, 'currency' => 'EUR',
+            'payers' => [['userId' => $payer, 'amount' => 3000], ['userId' => $author, 'amount' => 6000]],
+            'participantIds' => [$author, $vera],
+        ];
+    }
+
+    public function testPayerModeRejectsMixedOrInvalidInputsAndProtectsReplayAndVersions(): void
+    {
+        [$author, $payer, $vera, $unavailable] = $this->users;
+        $valid = $this->tickets();
+        $key = Uuid::v4()->toRfc4122();
+        $payers = $valid['payers'];
+        foreach ([
+            ['payerId' => $author], ['includePayerInSplit' => false], ['payers' => []], ['payers' => null],
+            ['payers' => [[...$payers[0], 'currency' => 'EUR'], $payers[1]]],
+            ['payers' => [[...$payers[0], 'amount' => '3000'], $payers[1]]],
+            ['payers' => [[...$payers[0], 'amount' => 3001], $payers[1]]],
+            ['payers' => [[...$payers[0], 'userId' => strtoupper($author)], $payers[1]]],
+            ['payers' => [[...$payers[0], 'userId' => $unavailable], $payers[1]]],
+            ['participantIds' => [$author, $vera, $author]],
+            ['payers' => [['userId' => $author, 'amount' => 9000]], 'participantIds' => [$author]],
+            ['payers' => [['userId' => $payer, 'amount' => 9000]], 'participantIds' => [$vera]],
+        ] as $bad) {
+            $this->request('POST', '/api/v1/debts', 0, [...$valid, ...$bad], $key);
+            self::assertResponseStatusCodeSame(422);
+        }
+        $this->request('POST', '/api/v1/debts', 0, $valid, $key);
+        self::assertResponseStatusCodeSame(201);
+        $initial = $this->body();
+        $path = '/api/v1/debts/'.$initial['id'];
+        $this->request('POST', '/api/v1/debts', 0, $valid, $key);
+        self::assertResponseStatusCodeSame(201);
+        self::assertEquals($initial, $this->body());
+        $next = [...$valid, 'payers' => array_reverse($payers)];
+        $this->request('POST', '/api/v1/debts', 0, $next, $key);
+        self::assertResponseStatusCodeSame(409);
+        $this->request('PUT', $path, 0, $this->updateBody(), etag: '"1"');
+        self::assertResponseStatusCodeSame(422);
+        $this->request('PUT', $path, 1, $next, etag: '"1"');
+        $this->failure(403, 'FORBIDDEN');
+        $this->request('PUT', $path, 3, $next, etag: '"1"');
+        $this->failure(404, 'DEBT_NOT_AVAILABLE');
+        $this->request('PUT', $path, 0, $next);
+        $this->failure(428, 'PRECONDITION_REQUIRED');
+        $this->request('PUT', $path, 0, $next, etag: '"1"');
+        self::assertResponseIsSuccessful();
+        self::assertSame($author, $this->body()['payer']['id']);
+        self::assertTrue($this->body()['includePayerInSplit']);
+        self::assertSame(2, $this->body()['version']);
+        $this->request('PUT', $path, 0, $next, etag: '"2"');
+        self::assertResponseIsSuccessful();
+        self::assertSame(2, $this->body()['version']);
+        $this->request('PUT', $path, 0, $next, etag: '"1"');
+        $this->failure(409, 'VERSION_CONFLICT');
+    }
+
+    public function testOutsidePayerReplacementPreservesTheReceiptAndLimitsAccessToEachPair(): void
+    {
+        [$author, $boris, $vera, $gleb] = $this->users;
+        $image = 'data:image/png;base64,'.base64_encode((string) file_get_contents(__DIR__.'/../../receipts/water-1.png'));
+        $storage = new DoctrineReceiptStorage($this->db);
+        $upload = $storage->prepare($author, Uuid::v4()->toRfc4122(), [$image]);
+        $receipt = ['uploadId' => $upload, 'discount' => 1000, 'remainder' => [], 'lines' => [
+            ['name' => 'Tickets', 'quantity' => '2', 'amount' => 10000, 'method' => 'parts', 'assignments' => [$author => 1, $vera => 1]],
+        ]];
+        $command = [...$this->tickets(), 'receipt' => $receipt];
+        $this->request('POST', '/api/v1/debts', 0, $command, Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        $id = $this->body()['id'];
+        $path = '/api/v1/debts/'.$id;
+        self::assertSame(4500, $this->body()['shareAmount']);
+        self::assertFalse($this->body()['includePayerInSplit']);
+        self::assertSame(2, $this->body()['participantCount']);
+        self::assertSame([3000, 6000], array_column($this->body()['payers'], 'amount'));
+        $pairs = array_column($this->body()['obligations'], null, 'creditorId');
+        self::assertSame(1500, $pairs[$author]['amount']);
+        self::assertSame(3000, $pairs[$boris]['amount']);
+        self::assertNull($pairs[$boris]['transferId']);
+        self::assertNull($pairs[$boris]['connectId']);
+        $this->request('GET', $path, 1);
+        self::assertResponseIsSuccessful();
+        self::assertFalse($this->body()['canEdit']);
+        self::assertArrayNotHasKey('method', $this->body()['receipt']['lines'][0]);
+        $pairs = array_column($this->body()['obligations'], null, 'creditorId');
+        self::assertIsString($pairs[$boris]['transferId']);
+        self::assertIsString($pairs[$boris]['connectId']);
+        self::assertNull($pairs[$author]['transferId']);
+        $this->request('GET', '/api/v1/debts?status=active', 1);
+        self::assertSame($id, $this->body()['items'][0]['id']);
+        self::assertSame([null, null], array_column($this->body()['items'][0]['payers'], 'connectId'));
+        $this->request('GET', $path.'/photos/1', 1);
+        self::assertSame($image, $this->body()['image']);
+        $this->request('GET', $path.'/photos/1', 3);
+        $this->failure(404, 'DEBT_NOT_AVAILABLE');
+
+        $this->db->insert('connect', ['id' => Uuid::v4()->toRfc4122(), 'first_user_id' => min($author, $gleb), 'second_user_id' => max($author, $gleb), 'created_at' => '2026-10-01 00:00:00+00']);
+        $command['payers'][0]['userId'] = $gleb;
+        $this->request('PUT', $path, 0, $command, etag: '"1"');
+        self::assertResponseIsSuccessful();
+        self::assertSame($upload, $this->body()['receipt']['uploadId']);
+        self::assertSame(3000, array_column($this->body()['obligations'], 'remainingAmount', 'creditorId')[$gleb]);
+        $this->request('GET', $path, 1);
+        $this->failure(404, 'DEBT_NOT_AVAILABLE');
+        $this->request('GET', $path.'/photos/1', 1);
+        $this->failure(404, 'DEBT_NOT_AVAILABLE');
+        $this->request('GET', '/api/v1/debts', 1);
+        self::assertSame([], $this->body()['items']);
+        $this->request('GET', $path.'/photos/1', 3);
+        self::assertSame($image, $this->body()['image']);
+        $this->db->update('app_user', ['is_active' => false], ['id' => $gleb], ['is_active' => 'boolean']);
+        $this->request('DELETE', $path.'/photos/1', 0, etag: '"2"');
+        self::assertResponseStatusCodeSame(204);
+        $this->request('DELETE', $path, 0, etag: '"3"');
+        self::assertResponseStatusCodeSame(204);
+        $this->db->update('app_user', ['is_active' => true], ['id' => $gleb], ['is_active' => 'boolean']);
+        $this->request('GET', $path, 3);
+        self::assertTrue($this->body()['isDeleted']);
+        self::assertFalse($this->body()['canEdit']);
+        self::assertSame([], $this->body()['obligations']);
+        self::assertSame([], $this->body()['receipt']['photos']);
+    }
+
+    public function testLegacyPaymentFollowsTheOriginalPairWhenSwitchingPayerModes(): void
+    {
+        [$anna, $boris, $vera] = $this->users;
+        $this->request('POST', '/api/v1/debts', 0, [...$this->command(), 'totalAmount' => 12000], Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        $legacy = $this->body();
+        self::assertArrayNotHasKey('payers', $legacy);
+        self::assertArrayNotHasKey('obligations', $legacy);
+        $path = '/api/v1/debts/'.$legacy['id'];
+        $share = array_values(array_filter($legacy['participants'], static fn (array $p): bool => $p['user']['id'] === $vera))[0];
+        $payment = ['senderId' => $vera, 'receiverId' => $anna, 'relatedTransferId' => $share['transferId'], 'amount' => 3500];
+        $this->request('POST', '/api/v1/connects/'.$share['connectId'].'/transfers', 2, $payment, Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        $paymentId = $this->body()['id'];
+        $rate = $this->body()['settlementRate'];
+        $data = [
+            'title' => 'Dinner', 'totalAmount' => 12000, 'participantIds' => [$anna, $boris, $vera],
+            'payers' => [['userId' => $anna, 'amount' => 7000], ['userId' => $boris, 'amount' => 5000]],
+        ];
+        $this->request('PUT', $path, 0, $data, etag: '"1"');
+        self::assertResponseIsSuccessful();
+        $pairs = array_column($this->body()['obligations'], null, 'creditorId');
+        self::assertSame($share['transferId'], $pairs[$anna]['transferId']);
+        self::assertSame(0, $pairs[$anna]['remainingAmount']);
+        self::assertSame(1000, $pairs[$boris]['remainingAmount']);
+        $this->request('GET', '/api/v1/transfers/'.$paymentId, 2);
+        self::assertSame(500, $this->body()['excessAmount']);
+        $data['payers'] = [['userId' => $anna, 'amount' => 12000]];
+        $this->request('PUT', $path, 0, $data, etag: '"2"');
+        self::assertResponseIsSuccessful();
+        $pairs = array_column($this->body()['obligations'], null, 'debtorId');
+        self::assertSame($share['transferId'], $pairs[$vera]['transferId']);
+        self::assertSame(500, $pairs[$vera]['remainingAmount']);
+        self::assertSame(4000, $pairs[$boris]['remainingAmount']);
+        $this->request('GET', '/api/v1/transfers/'.$paymentId, 2);
+        self::assertSame(3500, $this->body()['creditedAmount']);
+        self::assertSame($rate, $this->body()['settlementRate']);
+    }
+
+    public function testExistingInactivePayerCanBeCorrectedAndRemovedButNotReassigned(): void
+    {
+        [$author, $boris] = $this->users;
+        $data = $this->tickets();
+        $data['participantIds'][] = $boris;
+        $this->request('POST', '/api/v1/debts', 0, $data, Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        $path = '/api/v1/debts/'.$this->body()['id'];
+        $this->db->update('app_user', ['is_active' => false], ['id' => $boris], ['is_active' => 'boolean']);
+        $this->request('GET', $path);
+        self::assertTrue($this->body()['canEdit']);
+        $data['payers'][0]['amount'] = 4500;
+        $data['payers'][1]['amount'] = 4500;
+        $this->request('PUT', $path, 0, $data, etag: '"1"');
+        self::assertResponseIsSuccessful();
+        self::assertSame(1500, array_column($this->body()['obligations'], 'remainingAmount', 'creditorId')[$boris]);
+        $one = [...$data, 'payers' => [['userId' => $author, 'amount' => 9000]]];
+        $this->request('PUT', $path, 0, $one, etag: '"2"');
+        self::assertResponseIsSuccessful();
+        self::assertCount(1, $this->body()['payers']);
+        self::assertCount(3, $this->body()['participants']);
+        $this->request('PUT', $path, 0, $data, etag: '"3"');
+        $this->failure(409, 'INACTIVE_USER');
+        $this->db->update('app_user', ['is_active' => true], ['id' => $boris], ['is_active' => 'boolean']);
+        $this->request('GET', $path, 1);
+        self::assertSame(3, $this->body()['version']);
+        $this->request('PUT', $path, 0, $data, etag: '"3"');
+        self::assertResponseIsSuccessful();
     }
 
     public function testChangingSplitPreservesTheVersionedHistoryAndValidatesPercentRemoval(): void

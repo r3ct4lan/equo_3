@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace App\Tests\Integration\Debts;
 
 use App\Debts\Adapter\Persistence\Doctrine\DoctrineDebtRepository;
-use App\Debts\Adapter\Persistence\Doctrine\DoctrineMergeExpenseRepository;
 use App\Debts\Application\CreateDebtCommand;
-use App\Debts\Application\MergeExpenses;
 use App\Debts\Application\UpdateDebtCommand;
+use App\Infrastructure\Persistence\Doctrine\DoctrineMergeLedger;
 use App\Transfers\Adapter\Persistence\Doctrine\DoctrineTransferRepository;
+use App\Transfers\Application\CreateManualTransferCommand;
+use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\Uid\Uuid;
@@ -34,6 +35,50 @@ final class MergeExpensesIntegrationTest extends KernelTestCase
         parent::tearDown();
     }
 
+    public function testMergingPayersOutsideTheSplitCombinesDirectionsAndRetainsActualPayments(): void
+    {
+        [$primary, $joined, $vera] = $this->people(3);
+        $payers = [['userId' => $primary, 'amount' => 7000], ['userId' => $joined, 'amount' => 5000]];
+        $create = self::getContainer()->get('test.create_debt');
+        $result = $create->handle(new CreateDebtCommand('Tickets', null, 12000, '', [$primary, $vera], false, Uuid::v4()->toRfc4122(), payers: $payers), $primary)['body'];
+        $id = $result['id'];
+        $pairs = array_column($result['obligations'], null, 'creditorId');
+        $source = $this->db->fetchOne('SELECT connect_id FROM transfer WHERE debt_id = ? AND sender_id = ?', [$id, $joined]);
+        self::assertIsString($source);
+        $payment = self::getContainer()->get('test.create_manual_transfer')->handle(new CreateManualTransferCommand($source, $vera, $joined, 2500, Uuid::v4()->toRfc4122(), relatedDebtId: $id), $vera)['body'];
+
+        $merge = self::getContainer()->get('test.merge_expenses');
+        $ids = $merge->apply($primary, $joined);
+        self::assertSame([$id], $ids);
+        (new DoctrineMergeLedger($this->db))->apply($primary, $joined, new DateTimeImmutable());
+        $merge->reallocate($ids);
+
+        $expense = (new DoctrineDebtRepository($this->db))->find($id);
+        self::assertSame([$primary => 12000], $expense?->payers);
+        self::assertFalse($expense->accessibleTo($joined));
+        $shares = $this->db->fetchAllAssociative('SELECT id, amount, credited_amount FROM transfer WHERE debt_id = ? AND NOT hidden_by_merge AND NOT is_deleted', [$id]);
+        self::assertSame([['id' => $pairs[$primary]['transferId'], 'amount' => 6000, 'credited_amount' => 2500]], $shares);
+        self::assertSame(['sender_id' => $vera, 'receiver_id' => $primary, 'amount' => 2500, 'credited_amount' => 2500], $this->db->fetchAssociative('SELECT sender_id, receiver_id, amount, credited_amount FROM transfer WHERE id = ?', [$payment['id']]));
+    }
+
+    public function testMergingParticipantsRetainsTheSeparateSharesOfBothOutsidePayers(): void
+    {
+        [$primary, $joined, $anna, $boris] = $this->people(4);
+        $payers = [['userId' => $anna, 'amount' => 500], ['userId' => $boris, 'amount' => 500]];
+        $create = self::getContainer()->get('test.create_debt');
+        $result = $create->handle(new CreateDebtCommand('Coffee', null, 1000, '', [$primary, $joined], false, Uuid::v4()->toRfc4122(), payers: $payers), $anna)['body'];
+        $id = $result['id'];
+        $merge = self::getContainer()->get('test.merge_expenses');
+        $ids = $merge->apply($primary, $joined);
+        (new DoctrineMergeLedger($this->db))->apply($primary, $joined, new DateTimeImmutable());
+        $merge->reallocate($ids);
+        $shares = $this->db->fetchAllAssociative('SELECT sender_id, receiver_id, amount, debt_participant_id FROM transfer WHERE debt_id = ? AND NOT hidden_by_merge AND NOT is_deleted ORDER BY sender_id', [$id]);
+        self::assertSame([$anna, $boris], array_column($shares, 'sender_id'));
+        self::assertSame([$primary, $primary], array_column($shares, 'receiver_id'));
+        self::assertSame([500, 500], array_column($shares, 'amount'));
+        self::assertSame($shares[0]['debt_participant_id'], $shares[1]['debt_participant_id']);
+    }
+
     public function testMergeKeepsLedgerSharesThroughDescriptiveEditsAndRecalculatesOnFinancialEdit(): void
     {
         [$primary, $joined, $payer] = $this->people(3);
@@ -49,10 +94,10 @@ final class MergeExpensesIntegrationTest extends KernelTestCase
         self::assertIsString($joinedShare);
 
         $connectId = (string) $this->db->fetchOne('SELECT connect_id FROM transfer WHERE id=?', [$joinedShare]);
-        $payment = self::getContainer()->get('test.create_manual_transfer')->handle(new \App\Transfers\Application\CreateManualTransferCommand($connectId, $joined, $payer, 700, Uuid::v4()->toRfc4122(), $joinedShare), $joined)['body'];
+        $payment = self::getContainer()->get('test.create_manual_transfer')->handle(new CreateManualTransferCommand($connectId, $joined, $payer, 700, Uuid::v4()->toRfc4122(), $joinedShare), $joined)['body'];
         $debtRepository = new DoctrineDebtRepository($this->db);
         $transfers = new DoctrineTransferRepository($this->db, self::getContainer()->get(\App\Transfers\Application\Api\ReconcileShare::class));
-        $merge = new MergeExpenses($debtRepository, new DoctrineMergeExpenseRepository($this->db, self::getContainer()->get(\App\Transfers\Application\Api\ReconcileShare::class)));
+        $merge = self::getContainer()->get('test.merge_expenses');
         $merge->apply($primary, $joined);
 
         self::assertSame(4000, $transfers->find($primaryShare)?->amount);
@@ -78,7 +123,7 @@ final class MergeExpensesIntegrationTest extends KernelTestCase
         $split = ['method' => 'parts', 'values' => [$primary => 1, $joined => 1, $payer => 1]];
         $debt = $create->handle(new CreateDebtCommand('Dinner', null, 1000, $payer, [$primary, $joined], true, Uuid::v4()->toRfc4122(), split: $split), $payer)['body'];
         $repo = new DoctrineDebtRepository($this->db);
-        $merge = new MergeExpenses($repo, new DoctrineMergeExpenseRepository($this->db, self::getContainer()->get(\App\Transfers\Application\Api\ReconcileShare::class)));
+        $merge = self::getContainer()->get('test.merge_expenses');
         $merge->apply($primary, $joined);
         $merged = $repo->find($debt['id']);
         self::assertEquals(['method' => 'parts', 'values' => [$primary => 2, $payer => 1]], $merged?->split);
@@ -94,8 +139,7 @@ final class MergeExpensesIntegrationTest extends KernelTestCase
         $upload = $storage->prepare($payer, $key, ['data:image/png;base64,'.base64_encode((string) file_get_contents(__DIR__.'/../../Debts/receipts/water-1.png'))]);
         $receipt = ['uploadId' => $upload, 'discount' => 0, 'remainder' => [], 'lines' => [['name' => 'Water', 'quantity' => '1', 'unitPrice' => 100, 'amount' => 100, 'assignments' => [$primary => null, $joined => null, $payer => null]]]];
         $created = self::getContainer()->get('test.create_debt')->handle(new CreateDebtCommand('Lunch', null, 100, $payer, [$primary, $joined], true, $key, 'EUR', receipt: $receipt), $payer)['body'];
-        $repo = new DoctrineDebtRepository($this->db);
-        $merge = new MergeExpenses($repo, new DoctrineMergeExpenseRepository($this->db, self::getContainer()->get(\App\Transfers\Application\Api\ReconcileShare::class)));
+        $merge = self::getContainer()->get('test.merge_expenses');
         $merge->apply($primary, $joined);
         $saved = $storage->saved($created['id']);
         self::assertIsArray($saved);

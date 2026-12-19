@@ -38,7 +38,8 @@ final readonly class DebtController
         if (!CreateDebtCommand::isUuid($key)) {
             throw new ApplicationFailure(ApplicationFailureCode::InvalidRequest);
         }
-        $result = $this->createDebt->handle(new CreateDebtCommand($payload->title ?? '', $payload->description, is_int($payload->totalAmount) ? $payload->totalAmount : 0, $payload->payerId ?? '', $payload->participantIds ?? [], is_bool($payload->includePayerInSplit) ? $payload->includePayerInSplit : false, $key, $payload->currency, $payload->manualRate, $payload->receipt, $payload->split), $this->userId());
+        $this->validatePayerMode($request, $payload);
+        $result = $this->createDebt->handle(new CreateDebtCommand($payload->title ?? '', $payload->description, is_int($payload->totalAmount) ? $payload->totalAmount : 0, $payload->payerId ?? '', $payload->participantIds ?? [], is_bool($payload->includePayerInSplit) ? $payload->includePayerInSplit : false, $key, $payload->currency, $payload->manualRate, $payload->receipt, $payload->split, $payload->payers), $this->userId());
         $body = $result['body'];
 
         return new JsonResponse($body, $result['status'], ['Cache-Control' => 'no-store', 'Location' => '/api/v1/debts/'.$body['id'], 'ETag' => '"'.$body['version'].'"']);
@@ -65,7 +66,8 @@ final readonly class DebtController
         if (!CreateDebtCommand::isUuid($debtId)) {
             throw new ApplicationFailure(ApplicationFailureCode::DebtNotAvailable);
         }
-        $body = $this->updateDebt->handle(new UpdateDebtCommand($debtId, $payload->title ?? '', $payload->description, is_int($payload->totalAmount) ? $payload->totalAmount : 0, $payload->participantIds ?? [], is_bool($payload->includePayerInSplit) ? $payload->includePayerInSplit : false, $version, $payload->currency, $payload->manualRate, array_key_exists('manualRate', $request->toArray()), $payload->receipt, $payload->split), $this->userId());
+        $this->validatePayerMode($request, $payload);
+        $body = $this->updateDebt->handle(new UpdateDebtCommand($debtId, $payload->title ?? '', $payload->description, is_int($payload->totalAmount) ? $payload->totalAmount : 0, $payload->participantIds ?? [], is_bool($payload->includePayerInSplit) ? $payload->includePayerInSplit : false, $version, $payload->currency, $payload->manualRate, array_key_exists('manualRate', $request->toArray()), $payload->receipt, $payload->split, $payload->payers), $this->userId());
 
         return new JsonResponse($body, 200, ['Cache-Control' => 'no-store', 'ETag' => '"'.$body['version'].'"']);
     }
@@ -102,6 +104,18 @@ final readonly class DebtController
         $body = $this->queries->detail($debtId, $this->userId());
 
         return new JsonResponse($body, 200, ['Cache-Control' => 'no-store', 'ETag' => '"'.$body['version'].'"']);
+    }
+
+    private function validatePayerMode(Request $request, CreateDebtRequest|UpdateDebtRequest $payload): void
+    {
+        $body = $request->toArray();
+        if (array_key_exists('payers', $body)) {
+            if (null === $payload->payers || array_key_exists('payerId', $body) || array_key_exists('includePayerInSplit', $body)) {
+                throw new ApplicationFailure(ApplicationFailureCode::ValidationError);
+            }
+        } elseif (!is_bool($payload->includePayerInSplit) || ($payload instanceof CreateDebtRequest && null === $payload->payerId)) {
+            throw new ApplicationFailure(ApplicationFailureCode::ValidationError);
+        }
     }
 
     private function version(Request $request): int

@@ -211,10 +211,15 @@ final class FinancialCreationTest extends KernelTestCase
     public function testDatabaseFailureAtEveryCreationStageRollsBackAggregateAndKey(string $table): void
     {
         $before = $this->counts();
+        $command = 'debt_payers' === $table
+            ? new CreateDebtCommand('Dinner', null, 1001, '', [$this->users[0], $this->users[2]], false, Uuid::v4()->toRfc4122(), payers: [
+                ['userId' => $this->users[0], 'amount' => 501], ['userId' => $this->users[1], 'amount' => 500],
+            ])
+            : $this->command();
         $this->db->executeStatement("CREATE FUNCTION financial_test_failure() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''controlled test failure''; END;'");
         $this->db->executeStatement('CREATE TRIGGER financial_test_failure BEFORE INSERT ON '.$table.' FOR EACH ROW EXECUTE FUNCTION financial_test_failure()');
         try {
-            $this->service->handle($this->command(), $this->users[0]);
+            $this->service->handle($command, $this->users[0]);
             self::fail('Expected rollback.');
         } catch (DriverException) {
         }
@@ -224,7 +229,7 @@ final class FinancialCreationTest extends KernelTestCase
     /** @return iterable<array{string}> */
     public static function failureStages(): iterable
     {
-        foreach (['debt', 'debt_participant', 'connect', 'transfer', 'idempotency_record'] as $table) {
+        foreach (['debt', 'debt_payers', 'debt_participant', 'connect', 'transfer', 'idempotency_record'] as $table) {
             yield [$table];
         }
     }
