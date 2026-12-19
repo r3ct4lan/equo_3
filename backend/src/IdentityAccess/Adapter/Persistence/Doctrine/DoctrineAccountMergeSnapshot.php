@@ -30,6 +30,10 @@ final readonly class DoctrineAccountMergeSnapshot implements AccountMergeSnapsho
                 FROM debt CROSS JOIN pair
                 WHERE NOT debt.hidden_by_merge AND (
                        debt.payer_id IN (pair.primary_id, pair.joined_id)
+                   OR EXISTS (
+                       SELECT 1 FROM debt_payers
+                       WHERE debt_id = debt.id AND user_id IN (pair.primary_id, pair.joined_id)
+                   )
                    OR debt.created_by_id IN (pair.primary_id, pair.joined_id)
                    OR EXISTS (
                        SELECT 1 FROM debt_participant
@@ -41,6 +45,10 @@ final readonly class DoctrineAccountMergeSnapshot implements AccountMergeSnapsho
                 SELECT debt.id, debt.created_at, debt.total_amount, debt.currency, debt.title
                 FROM affected_debts debt CROSS JOIN pair
                 WHERE debt.payer_id IN (pair.primary_id, pair.joined_id)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM debt_payers
+                      WHERE debt_id = debt.id AND user_id NOT IN (pair.primary_id, pair.joined_id)
+                  )
                   AND NOT EXISTS (
                       SELECT 1 FROM debt_participant
                       WHERE debt_id = debt.id AND NOT is_deleted AND user_id NOT IN (pair.primary_id, pair.joined_id)
@@ -54,6 +62,7 @@ final readonly class DoctrineAccountMergeSnapshot implements AccountMergeSnapsho
                    OR transfer.receiver_id IN (pair.primary_id, pair.joined_id)
                    OR transfer.created_by_id IN (pair.primary_id, pair.joined_id)
                    OR transfer.debt_id IN (SELECT id FROM affected_debts)
+                   OR transfer.related_debt_id IN (SELECT id FROM affected_debts)
                 )
             ),
             internal_transfers AS (
@@ -66,6 +75,8 @@ final readonly class DoctrineAccountMergeSnapshot implements AccountMergeSnapsho
             finance_fingerprint AS (
                 SELECT jsonb_build_array(
                     (SELECT jsonb_agg(to_jsonb(debt) ORDER BY debt.id) FROM affected_debts debt),
+                    (SELECT jsonb_agg(to_jsonb(contribution) ORDER BY contribution.debt_id, contribution.position)
+                     FROM debt_payers contribution WHERE contribution.debt_id IN (SELECT id FROM affected_debts)),
                     (SELECT jsonb_agg(to_jsonb(participant) ORDER BY participant.id) FROM debt_participant participant
                       WHERE participant.debt_id IN (SELECT id FROM affected_debts)),
                     (SELECT jsonb_agg(to_jsonb(transfer) ORDER BY transfer.id) FROM affected_transfers transfer),
