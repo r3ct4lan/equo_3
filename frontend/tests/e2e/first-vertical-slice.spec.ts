@@ -1922,12 +1922,20 @@ test('connect invitation joins two users and retries a lost accept response with
   await page.getByRole('button', { name: 'Get invitation', exact: true }).click()
   const first = await (await createResponse).json() as { token: string, url: string, expiresAt: string, created: boolean }
   expect(first.created).toBe(true)
-  const repeatResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/connect-invitations')
-  await page.getByRole('button', { name: 'Get invitation', exact: true }).click()
-  const repeat = await (await repeatResponse).json() as typeof first
-  expect(repeat.created).toBe(false)
-  expect(repeat.token === first.token).toBe(true)
-  expect(repeat.expiresAt === first.expiresAt).toBe(true)
+  const key = (await createResponse).request().headers()['idempotency-key']
+  expect(Boolean(key)).toBe(true)
+  const replay = await request.post(baseUrl + '/api/v1/connect-invitations', {
+    headers: { 'Authorization': 'Bearer ' + authorAccess, 'Idempotency-Key': key! }
+  })
+  expect(replay.status()).toBe(200)
+  const repeated = await replay.json() as typeof first
+  expect(repeated.token === first.token && repeated.expiresAt === first.expiresAt).toBe(true)
+  await page.getByRole('button', { name: 'Show QR code', exact: true }).click()
+  const qr = page.getByRole('img', { name: 'Invitation QR code' })
+  await expect(qr).toBeVisible()
+  await expect.poll(() => qr.evaluate((image: HTMLImageElement) => image.naturalWidth > 0)).toBe(true)
+  await page.getByRole('button', { name: 'Hide QR code', exact: true }).click()
+  await expect(qr).toBeHidden()
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.getByRole('button', { name: 'Copy invitation', exact: true }).click()
   await expect(page.getByRole('status')).toContainText('Invitation copied')
@@ -1938,6 +1946,12 @@ test('connect invitation joins two users and retries a lost accept response with
   expect((await ssr.text()).includes(first.token), 'SSR must not serialize the invitation capability').toBe(false)
   expect(ssr.headers()['referrer-policy']).toBe('no-referrer')
   expect(ssr.headers()['cache-control']?.includes('no-store')).toBe(true)
+
+  const nextResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/connect-invitations')
+  await page.getByRole('button', { name: 'Create another invitation', exact: true }).click()
+  const next = await (await nextResponse).json() as typeof first
+  expect(next.created && next.token !== first.token).toBe(true)
+  await expectNoPersistentSecrets(page, [first.token, next.token])
 
   const recipientContext = await browser.newContext({ ignoreHTTPSErrors: true })
   try {
@@ -2068,9 +2082,9 @@ test('signed-in recipient opens an invitation and reaches connections automatica
     await expectNoPersistentSecrets(recipient, [invitation.token, testPassword])
 
     const repeatedInvitationResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/connect-invitations')
-    await page.getByRole('button', { name: 'Get invitation', exact: true }).click()
+    await page.getByRole('button', { name: 'Create another invitation', exact: true }).click()
     const repeatedInvitation = await (await repeatedInvitationResponse).json() as { token: string, url: string }
-    expect(repeatedInvitation.token).not.toBe(invitation.token)
+    expect(repeatedInvitation.token !== invitation.token).toBe(true)
     const existingAcceptance = recipient.waitForResponse(response => new URL(response.url()).pathname.endsWith('/accept'))
     await followSecretUrl(recipient, repeatedInvitation.url)
     const existingResponse = await existingAcceptance
@@ -2862,6 +2876,8 @@ test('Telegram invitation creates the first connection explicitly and preserves 
   await page.getByRole('button', { name: 'Get invitation', exact: true }).click()
   await page.getByRole('button', { name: 'Copy invitation', exact: true }).click()
   await expect(page.getByRole('status')).toContainText('Invitation copied')
+  await page.getByRole('button', { name: 'Show QR code', exact: true }).click()
+  await expect(page.getByRole('img', { name: 'Invitation QR code' })).toBeVisible()
   const link = new URL(await page.evaluate(() => navigator.clipboard.readText()))
   expect(link.origin + link.pathname).toBe('https://t.me/EquoE2eBot')
   const startParam = link.searchParams.get('startapp') ?? ''
