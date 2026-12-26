@@ -316,3 +316,6 @@ services:
 
     App\IdentityAccess\Application\Port\GuestRepositoryPort:
         alias: App\IdentityAccess\Adapter\Persistence\Doctrine\DoctrineGuestRepository
+
+    App\IdentityAccess\Application\Port\GuestInvitationRepositoryPort:
+        alias: App\IdentityAccess\Adapter\Persistence\Doctrine\DoctrineGuestInvitations

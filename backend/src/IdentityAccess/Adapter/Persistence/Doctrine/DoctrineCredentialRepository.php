@@ -20,7 +20,7 @@ use LogicException;
 
 final readonly class DoctrineCredentialRepository implements CredentialRepositoryPort, SessionAccessPolicyPort
 {
-    public function __construct(private EntityManagerInterface $em, private DoctrineEmailChangeRepository $actions)
+    public function __construct(private EntityManagerInterface $em, private DoctrineEmailChangeRepository $actions, private DoctrineAccountDeactivationRepository $deactivation)
     {
     }
 
@@ -74,7 +74,7 @@ final readonly class DoctrineCredentialRepository implements CredentialRepositor
 
     public function deactivate(string $userId): void
     {
-        $this->user($userId)->deactivate();
+        $this->deactivation->deactivate($userId);
     }
 
     public function revokeOtherSessions(string $userId, ?string $preservedSession, DateTimeImmutable $now): void
