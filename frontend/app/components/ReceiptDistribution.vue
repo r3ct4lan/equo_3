@@ -9,7 +9,7 @@ const draft = defineModel<ReceiptDraft>({ required: true })
 const people = defineModel<BriefUser[]>('people', { required: true })
 const editor = useTemplateRef('editor')
 defineExpose({ openNewItem: () => editor.value?.openNewItem() })
-const { t } = useTranslation()
+const { t, personLabel } = useTranslation()
 const { locale } = useLocale()
 const gap = computed(() => receiptDifference(draft.value, props.total, props.currency))
 const preview = computed(() => prepareReceipt(draft.value, props.total, props.currency, !props.debtId))
@@ -66,14 +66,14 @@ function removeRecipient(id: string) {
         class="receipt-recipient"
       >
         <UiText>
-          {{ person.name }} · {{ formatMoney((savedShares ?? preview.shares)[person.id] ?? 0, currency, locale) }}
+          {{ personLabel(person) }} · {{ formatMoney((savedShares ?? preview.shares)[person.id] ?? 0, currency, locale) }}
         </UiText>
         <UiButton
           v-if="debtId"
           variant="link"
           size="icon-sm"
           icon="close"
-          :aria-label="t('Remove {name} from all items').replace('{name}', person.name)"
+          :aria-label="t('Remove {name} from all items').replace('{name}', personLabel(person))"
           @click="removeRecipient(person.id)"
         />
       </div>

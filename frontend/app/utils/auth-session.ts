@@ -34,7 +34,7 @@ export interface LoginErrorPresentation {
 export interface AuthSessionDependencies {
   api: ApiClient
   currentUser: {
-    state: Readonly<{ value: { status: string } }>
+    state: Readonly<{ value: { status: string, user?: Pick<CurrentUser, 'id'> | null } }>
     setAuthenticated: (user: CurrentUser) => void
     setAnonymous: () => void
     setError: (error: ApiClientError) => void
@@ -176,7 +176,7 @@ export function safeRedirectPath(raw: unknown, fallback = '/me'): string {
 export function createAuthSession(dependencies: AuthSessionDependencies): AuthSession {
   let accessToken: string | null = null
   let telegramUserId: string | null = dependencies.telegramAccountId ?? null
-  let refreshPromise: Promise<void> | null = null
+  let refreshPromise: Promise<CurrentUser | null> | null = null
   let bootstrapPromise: Promise<void> | null = null
   let logoutPromise: Promise<void> | null = null
   let resetPromise: Promise<void> | null = null
@@ -344,8 +344,7 @@ export function createAuthSession(dependencies: AuthSessionDependencies): AuthSe
         return
       }
 
-      await refresh()
-      const user = await authenticatedMe()
+      const user = await refresh() ?? await authenticatedMe(accessToken)
       if (started !== generation || signedOut) {
         return
       }
@@ -410,7 +409,8 @@ export function createAuthSession(dependencies: AuthSessionDependencies): AuthSe
       throw authenticationRequired()
     }
 
-    await refresh()
+    const profile = await refresh()
+    if (started !== generation || signedOut) throw authenticationRequired()
 
     if (!accessToken) {
       endSession()
@@ -422,6 +422,10 @@ export function createAuthSession(dependencies: AuthSessionDependencies): AuthSe
       })
     }
 
+    if (profile && path === ME_ENDPOINT && (options.method ?? 'GET').toUpperCase() === 'GET') {
+      return profile as T
+    }
+
     try {
       const result = await dependencies.api<T>(path, { ...options, accessToken })
       if (started !== generation || signedOut) {
@@ -430,16 +434,19 @@ export function createAuthSession(dependencies: AuthSessionDependencies): AuthSe
       return result
     }
     catch (error: unknown) {
-      const normalized = error instanceof ApiClientError ? error : null
-      if (normalized?.status === 401 && normalized.code !== 'INVALID_CREDENTIALS') {
-        endSession()
-      }
+      endSessionOnUnauthorized(error, started)
       throw error
     }
   }
 
-  async function authenticatedMe(): Promise<CurrentUser> {
-    if (!accessToken) {
+  function endSessionOnUnauthorized(error: unknown, started: number): void {
+    if (started === generation && !signedOut && error instanceof ApiClientError && error.status === 401 && error.code !== 'INVALID_CREDENTIALS') {
+      endSession()
+    }
+  }
+
+  async function authenticatedMe(token: string | null): Promise<CurrentUser> {
+    if (!token) {
       throw new ApiClientError({
         kind: 'api',
         status: 401,
@@ -450,11 +457,11 @@ export function createAuthSession(dependencies: AuthSessionDependencies): AuthSe
 
     return await dependencies.api<CurrentUser>(ME_ENDPOINT, {
       method: 'GET',
-      accessToken
+      accessToken: token
     })
   }
 
-  async function refresh(): Promise<void> {
+  async function refresh(): Promise<CurrentUser | null> {
     if (signedOut) {
       throw authenticationRequired()
     }
@@ -469,7 +476,7 @@ export function createAuthSession(dependencies: AuthSessionDependencies): AuthSe
     return refreshPromise
   }
 
-  async function coordinatedRefresh(): Promise<void> {
+  async function coordinatedRefresh(): Promise<CurrentUser | null> {
     const started = generation
     const locks = dependencies.navigator?.locks
 
@@ -481,7 +488,7 @@ export function createAuthSession(dependencies: AuthSessionDependencies): AuthSe
       })
     }
 
-    await locks.request(AUTH_REFRESH_LOCK, async () => {
+    return locks.request(AUTH_REFRESH_LOCK, async () => {
       if (started !== generation || signedOut) {
         throw authenticationRequired()
       }
@@ -496,23 +503,30 @@ export function createAuthSession(dependencies: AuthSessionDependencies): AuthSe
             }
           : {})
       })
-      if (!await matchesTelegramAccount(response.accessToken)) {
-        const error = telegramAuthenticationFailed()
+      // A cookie may now belong to another tab's account. Never replay a
+      // protected request (in particular a guest claim) as a different person.
+      const expected = telegramUserId ?? dependencies.currentUser.state.value.user?.id
+      if (started !== generation || signedOut) throw authenticationRequired()
+      let profile: CurrentUser | null = null
+      if (expected) {
+        try {
+          profile = await authenticatedMe(response.accessToken)
+        }
+        catch (error: unknown) {
+          endSessionOnUnauthorized(error, started)
+          throw error
+        }
+      }
+      if (started !== generation || signedOut) throw authenticationRequired()
+      if (expected && profile?.id !== expected) {
+        const error = telegramUserId ? telegramAuthenticationFailed() : authenticationRequired()
         clearToken()
         dependencies.currentUser.setError(error)
         throw error
       }
-      if (started !== generation || signedOut) {
-        throw authenticationRequired()
-      }
       accessToken = response.accessToken
+      return profile
     })
-  }
-
-  async function matchesTelegramAccount(token: string): Promise<boolean> {
-    if (telegramUserId === null) return true
-    const profile = await dependencies.api<CurrentUser>(ME_ENDPOINT, { method: 'GET', accessToken: token })
-    return profile.id === telegramUserId
   }
 
   function telegramAuthenticationFailed(): ApiClientError {
@@ -759,7 +773,7 @@ export function createAuthSession(dependencies: AuthSessionDependencies): AuthSe
       method: 'POST',
       ...(csrfToken ? { headers: { 'X-CSRF-Token': csrfToken } } : {})
     })
-    if (!await matchesTelegramAccount(response.accessToken)) throw telegramAuthenticationFailed()
+    if (telegramUserId && (await authenticatedMe(response.accessToken)).id !== telegramUserId) throw telegramAuthenticationFailed()
     return response.accessToken
   }
 

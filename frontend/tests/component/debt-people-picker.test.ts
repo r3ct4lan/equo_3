@@ -40,6 +40,26 @@ describe('participant picker', () => {
     expect(wrapper.text()).toContain('Person 1')
     wrapper.unmount()
   })
+  it('distinguishes guests from namesakes in participant and payer options', async () => {
+    const guest = { id: 'guest', name: 'Alex', isActive: true, isGuest: true as const, email: null }
+    const regular = { id: 'member', name: 'Alex', isActive: true, email: 'person@example.test' }
+    const selected = await mountSuspended(DebtPeoplePicker, {
+      props: { label: 'Participants', modelValue: [guest], selectedList: true }
+    })
+    expect(selected.get('[data-participant-id="guest"]').text()).toContain('Alex · No account')
+    expect(auth.protectedRequest).not.toHaveBeenCalled()
+    selected.unmount()
+    const choice = await mountSuspended(DebtPeoplePicker, {
+      props: { label: 'Who paid?', modelValue: [], choices: [guest, regular], single: true }
+    })
+    await choice.get('input[role="combobox"]').trigger('focus')
+    await flushPromises()
+    expect(choice.get('[data-value="guest"]').text()).toContain('Alex · No account')
+    expect(choice.get('[data-value="member"]').text()).not.toContain('No account')
+    await choice.get('[data-value="guest"]').trigger('click')
+    expect(choice.emitted('update:modelValue')?.at(-1)?.[0]).toEqual([guest])
+    choice.unmount()
+  })
   it('aborts stale searches and ignores their late results', async () => {
     let resolve: (value: unknown) => void = () => undefined
     auth.protectedRequest.mockImplementationOnce(() => new Promise((done) => {

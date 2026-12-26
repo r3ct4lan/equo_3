@@ -73,6 +73,7 @@ final readonly class DoctrineIdentityRepository implements IdentityRepositoryPor
             ->select('user')
             ->from(UserRecord::class, 'user')
             ->andWhere('user.id = :userId')
+            ->andWhere('user.guestOwnerId IS NULL')
             ->setParameter('userId', $userId)
             ->getQuery()
             ->setHint(Query::HINT_REFRESH, true)
@@ -91,6 +92,7 @@ final readonly class DoctrineIdentityRepository implements IdentityRepositoryPor
             ->select('user')
             ->from(UserRecord::class, 'user')
             ->andWhere('user.id = :userId')
+            ->andWhere('user.guestOwnerId IS NULL')
             ->setParameter('userId', $userId)
             ->getQuery()
             ->setHint(Query::HINT_REFRESH, true)
@@ -104,7 +106,7 @@ final readonly class DoctrineIdentityRepository implements IdentityRepositoryPor
     {
         $record = $this->entityManager->find(UserRecord::class, $userId);
 
-        if (!$record instanceof UserRecord) {
+        if (!$record instanceof UserRecord || $record->isGuest()) {
             return null;
         }
 

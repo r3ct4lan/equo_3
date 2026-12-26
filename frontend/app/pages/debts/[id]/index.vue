@@ -14,10 +14,10 @@ const route = useRoute()
 const { state } = useCurrentUser()
 const { item: debt, etag, pending, error, load } = useFinancialDetail<DebtView>(() => '/v1/debts/' + encodeURIComponent(String(route.params.id)))
 
-const { t } = useTranslation()
+const { t, personLabel } = useTranslation()
 const paymentRecorded = ref<TransferView | null>(null)
 const paymentOptions = computed(() => debt.value ? expensePayments(debt.value, state.value.user?.id ?? '') : [])
-const names = computed(() => new Map([...(debt.value?.participants ?? []), ...(debt.value?.payers ?? [])].map(row => [row.user.id, row.user.name])))
+const names = computed(() => new Map([...(debt.value?.participants ?? []), ...(debt.value?.payers ?? [])].map(row => [row.user.id, personLabel(row.user)])))
 
 watch(() => [route.params.id, state.value.user?.id], () => {
   paymentRecorded.value = null
@@ -149,11 +149,11 @@ const receiptRemainder = computed(() => {
                 :key="payer.user.id"
                 class="wrap-anywhere"
               >
-                {{ payer.user.name }}{{ payer.user.isActive ? '' : t(' (inactive)') }} · {{ formatMoney(payer.amount, debt.currency, locale) }}
+                {{ personLabel(payer.user) }}{{ payer.user.isActive ? '' : t(' (inactive)') }} · {{ formatMoney(payer.amount, debt.currency, locale) }}
               </div>
             </dd>
             <dd v-else>
-              {{ debt.payer.name }}{{ debt.payer.isActive ? '' : t(' (inactive)') }}
+              {{ personLabel(debt.payer) }}{{ debt.payer.isActive ? '' : t(' (inactive)') }}
             </dd>
           </div>
           <div>
@@ -254,16 +254,16 @@ const receiptRemainder = computed(() => {
                       class="expense-detail__link"
                       :to="'/transfers/' + participant.transferId"
                     >
-                      {{ participant.user.name }}{{ t(' (you)') }}
+                      {{ personLabel(participant.user) }}{{ t(' (you)') }}
                     </UiLink>
                     <UiLink
                       v-else-if="participant.user.id !== state.user?.id && participant.connectId"
                       class="expense-detail__link"
                       :to="'/connects/' + participant.connectId"
                     >
-                      {{ participant.user.name }}
+                      {{ personLabel(participant.user) }}
                     </UiLink>
-                    <span v-else>{{ participant.user.name }}{{ participant.user.id === state.user?.id ? t(' (you)') : '' }}</span>
+                    <span v-else>{{ personLabel(participant.user) }}{{ participant.user.id === state.user?.id ? t(' (you)') : '' }}</span>
                   </div>
                   <ul
                     v-if="participant.isPayer || participant.isAuthor || !participant.user.isActive"
@@ -371,7 +371,7 @@ const receiptRemainder = computed(() => {
                 v-for="(participant, assignmentIndex) in debt.participants.filter(p => Object.hasOwn(line.assignments, p.user.id))"
                 :key="participant.user.id"
               >
-                {{ assignmentIndex ? ' · ' : '' }}{{ participant.user.name }} {{ line.method ? '' : line.assignments[participant.user.id] ?? '' }}
+                {{ assignmentIndex ? ' · ' : '' }}{{ personLabel(participant.user) }} {{ line.method ? '' : line.assignments[participant.user.id] ?? '' }}
               </template>
             </UiText>
           </li>

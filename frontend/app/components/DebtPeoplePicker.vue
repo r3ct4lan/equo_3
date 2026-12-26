@@ -59,7 +59,7 @@ const matchingChoices = computed(() => {
 })
 const visible = computed(() => props.choices ? matchingChoices.value.slice(0, choiceLimit.value) : results.value.filter(available))
 function displayName(person: Person): string {
-  const name = person.id === state.value.user?.id ? t('Me') : person.name
+  const name = person.id === state.value.user?.id ? t('Me') : personLabel(person)
   return name + (person.isActive ? '' : t(' (inactive)'))
 }
 
@@ -121,7 +121,7 @@ async function remove(id: string, event: MouseEvent): Promise<void> {
 }
 
 const missingEmails = computed(() => props.selectedList && !props.choices
-  ? selected.value.filter(person => person.id !== state.value.user?.id && person.email === undefined).map(person => person.id).join(',')
+  ? selected.value.filter(person => person.id !== state.value.user?.id && !person.isGuest && person.email === undefined).map(person => person.id).join(',')
   : '')
 watch([missingEmails, () => state.value.status, () => state.value.user?.id, () => props.debtId], async ([ids, status, viewer, debtId], _, cleanup) => {
   if (!ids || status !== 'authenticated') return
@@ -219,7 +219,7 @@ watch(() => [state.value.status, state.value.user?.id, props.debtId], () => {
 })
 onBeforeUnmount(cancel)
 
-const { t } = useTranslation()
+const { t, personLabel } = useTranslation()
 </script>
 
 <template>
@@ -262,7 +262,7 @@ const { t } = useTranslation()
             variant="link"
             size="icon"
             icon="close"
-            :aria-label="removeLabel ? removeLabel + ' · ' + person.person.name : person.isSelf ? t('Remove me') : `${t('Remove')} ${person.name}`"
+            :aria-label="removeLabel ? removeLabel + ' · ' + person.name : person.isSelf ? t('Remove me') : `${t('Remove')} ${person.name}`"
             :disabled="disabled"
             @click="remove(person.id, $event)"
           />

@@ -33,7 +33,7 @@ const { t } = useTranslation()
       <UiText>{{ t(invitationFeedback.message) }}</UiText>
     </UiToast>
     <template v-if="state.status === 'authenticated'">
-      <CreateInvitation />
+      <CreateInvitation :key="state.user?.id" />
       <AppLoadingState
         v-if="pending"
         :message="t('Loading connections…')"
@@ -56,6 +56,12 @@ const { t } = useTranslation()
           <UiLink :to="'/connects/' + connect.id">
             {{ connect.otherUser.name }}
           </UiLink>
+          <UiText
+            v-if="connect.otherUser.isGuest"
+            variant="caption"
+          >
+            {{ t('No account') }}
+          </UiText>
           <ConnectBalance
             :amount="connect.balanceAmount"
             :currency="connect.currency"

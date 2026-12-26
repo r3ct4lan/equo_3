@@ -20,7 +20,7 @@ use LogicException;
 
 final readonly class DoctrineCredentialRepository implements CredentialRepositoryPort, SessionAccessPolicyPort
 {
-    public function __construct(private EntityManagerInterface $em, private DoctrineEmailChangeRepository $actions)
+    public function __construct(private EntityManagerInterface $em, private DoctrineEmailChangeRepository $actions, private DoctrineAccountDeactivationRepository $deactivation)
     {
     }
 
@@ -29,7 +29,7 @@ final readonly class DoctrineCredentialRepository implements CredentialRepositor
         return (bool) $this->em->getConnection()->fetchOne(
             'SELECT NOT u.strict_session_access OR EXISTS (
                 SELECT 1 FROM user_session s WHERE s.id = :session AND s.user_id = u.id AND s.revoked_at IS NULL AND s.expires_at > CURRENT_TIMESTAMP
-            ) FROM app_user u WHERE u.id = :user',
+            ) FROM app_user u WHERE u.id = :user AND u.guest_owner_id IS NULL',
             ['user' => $userId, 'session' => $sessionId],
         );
     }
@@ -46,7 +46,7 @@ final readonly class DoctrineCredentialRepository implements CredentialRepositor
     {
         $user = $this->em->createQueryBuilder()
             ->select('u')->from(UserRecord::class, 'u')
-            ->where('u.id = :id')->setParameter('id', $userId)
+            ->where('u.id = :id')->andWhere('u.guestOwnerId IS NULL')->setParameter('id', $userId)
             ->getQuery()->setHint(Query::HINT_REFRESH, true)
             ->setLockMode(LockMode::PESSIMISTIC_WRITE)->getOneOrNullResult();
 
@@ -74,7 +74,7 @@ final readonly class DoctrineCredentialRepository implements CredentialRepositor
 
     public function deactivate(string $userId): void
     {
-        $this->user($userId)->deactivate();
+        $this->deactivation->deactivate($userId);
     }
 
     public function revokeOtherSessions(string $userId, ?string $preservedSession, DateTimeImmutable $now): void

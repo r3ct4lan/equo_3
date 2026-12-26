@@ -30,6 +30,7 @@ security:
         - { path: ^/api/v1/account/deactivate$, roles: IS_AUTHENTICATED_FULLY }
         - { path: ^/api/v1/me$, roles: IS_AUTHENTICATED_FULLY }
         - { path: ^/api/v1/me/(?:locale|currency)$, roles: IS_AUTHENTICATED_FULLY }
+        - { path: ^/api/v1/(?:guests|guest-invitations)(?:/|$), roles: IS_AUTHENTICATED_FULLY }
         - { path: ^/api/v1/connects(?:/|$), roles: IS_AUTHENTICATED_FULLY }
         - { path: ^/api/v1/connect-invitations$, roles: IS_AUTHENTICATED_FULLY }
         - { path: ^/api/v1/connect-invitations/[^/]+/accept$, roles: IS_AUTHENTICATED_FULLY }

@@ -10,7 +10,7 @@ const viewerId = computed(() => state.value.user?.id)
 const props = defineProps<{ connectId: string }>()
 const { items, pending, loaded, cursor, error, load } = useFinancialList<TransferView>(() => '/v1/connects/' + encodeURIComponent(props.connectId) + '/transfers')
 
-const { t } = useTranslation()
+const { t, personLabel } = useTranslation()
 const list = useTemplateRef<HTMLUListElement>('list')
 
 async function showMore(event: MouseEvent): Promise<void> {
@@ -65,7 +65,7 @@ async function showMore(event: MouseEvent): Promise<void> {
           >
             {{ t(transfer.type === 'DEBT_SHARE' ? 'Expense share' : 'Payment') }}
           </UiLink>
-          <UiText>{{ transfer.sender.name }} → {{ transfer.receiver.name }}</UiText>
+          <UiText>{{ personLabel(transfer.sender) }} → {{ personLabel(transfer.receiver) }}</UiText>
           <UiLink
             v-if="transfer.debtReference?.isAccessible"
             class="transfer-history__related"

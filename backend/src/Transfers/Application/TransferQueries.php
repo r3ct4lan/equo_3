@@ -65,7 +65,7 @@ final readonly class TransferQueries
         return ['items' => array_map(fn (Transfer $t): array => $this->view($t, $viewerId), $rows), 'pagination' => ['nextCursor' => $hasMore && null !== $last ? $this->cursor->encode($last->createdAt, $last->id) : null, 'hasMore' => $hasMore]];
     }
 
-    /** @return array{id:string,name:string,isActive:bool} */
+    /** @return array{id:string,name:string,isActive:bool,isGuest?:true} */
     private function user(string $id): array
     {
         $a = $this->accounts->find($id);
@@ -73,7 +73,7 @@ final readonly class TransferQueries
             throw new ApplicationFailure(ApplicationFailureCode::TransferNotAvailable);
         }
 
-        return ['id' => $a->id, 'name' => $a->name, 'isActive' => $a->isActive];
+        return $a->brief();
     }
 
     /** @return array<string,mixed> */

@@ -179,7 +179,7 @@ watch([() => state.value.status, () => state.value.user?.id, () => props.debt.id
 onMounted(reset)
 onBeforeUnmount(clear)
 
-const { t } = useTranslation()
+const { t, personLabel } = useTranslation()
 </script>
 
 <template>
@@ -308,7 +308,7 @@ const { t } = useTranslation()
         :debt-id="debt.id"
       />
       <template v-else>
-        <UiText>{{ t('Paid by') }} {{ debt.payer.name }}</UiText>
+        <UiText>{{ t('Paid by') }} {{ personLabel(debt.payer) }}</UiText>
         <UiButton
           variant="link"
           data-testid="edit-payers"

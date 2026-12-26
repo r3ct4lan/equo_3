@@ -5,7 +5,7 @@ import type { ConnectView } from '~/types/connects'
 import { toApiClientError, type ApiClientError } from '~/utils/api-error'
 
 definePageMeta({ middleware: 'auth' })
-useHead({ title: 'Connection · Equo' })
+useHead({ title: 'Connection · Equo', meta: [{ name: 'referrer', content: 'no-referrer' }] })
 const route = useRoute()
 const { $auth } = useNuxtApp()
 const { state } = useCurrentUser()
@@ -83,6 +83,12 @@ const { t } = useTranslation()
       {{ connect?.otherUser.name ?? t('Connection') }}
     </UiText>
     <UiText
+      v-if="connect?.otherUser.isGuest"
+      variant="caption"
+    >
+      {{ t('No account') }}
+    </UiText>
+    <UiText
       v-if="recorded"
       role="status"
     >
@@ -155,6 +161,11 @@ const { t } = useTranslation()
         />
       </UiDialog>
     </UiCard>
+    <GuestManager
+      v-if="state.status === 'authenticated' && connect?.canManageGuest && connect.otherUser.isGuest"
+      :key="connect.id"
+      :guest-id="connect.otherUser.id"
+    />
     <TransferHistory
       v-if="connect && state.status === 'authenticated'"
       :connect-id="connect.id"

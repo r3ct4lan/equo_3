@@ -20,7 +20,7 @@ const inputs = defineModel<SplitInputs>({ required: true })
 const people = defineModel<BriefUser[]>('people', { required: true })
 const id = useId()
 const cleared = ref<string | null>(null)
-const { t } = useTranslation()
+const { t, personLabel } = useTranslation()
 const { locale } = useLocale()
 const digits = computed(() => currencyDigits(props.currency))
 const ids = computed(() => [...(props.fixedPeople ?? []), ...people.value].map(person => person.id))
@@ -84,7 +84,7 @@ const feedback = computed(() => {
             :digits="digits"
             :disabled="disabled"
             :data-testid="'split-value-' + person.id"
-            :aria-label="t(fieldLabel) + ' · ' + person.name"
+            :aria-label="t(fieldLabel) + ' · ' + personLabel(person)"
             :aria-describedby="feedback ? id + '-split-feedback' : undefined"
             @update:model-value="updateField(person.id, $event)"
             @blur="cleared = null"

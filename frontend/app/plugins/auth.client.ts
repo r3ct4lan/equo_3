@@ -1,12 +1,19 @@
 import { createAuthSession, SIGNED_OUT_KEY } from '~/utils/auth-session'
 import { forgetInvitation, rememberInvitation } from '~/utils/connect-invitations'
-import { isTelegramInvitation, readTelegramInitData, readTelegramInvitation } from '~/utils/telegram-launch'
+import { rememberGuestInvitation } from '~/utils/guest-invitations'
+import { isTelegramGuest, isTelegramInvitation, readTelegramGuest, readTelegramInitData, readTelegramInvitation } from '~/utils/telegram-launch'
 
 export default defineNuxtPlugin({
   name: 'auth',
   dependsOn: ['api'],
   setup(nuxtApp) {
     const currentUser = useCurrentUser()
+    watch(() => currentUser.state.value.user?.id, (_, previous) => {
+      if (previous) rememberGuestInvitation(null)
+    }, { flush: 'sync' })
+    useRouter().afterEach((to) => {
+      if (to.path !== '/guest' && !(to.path === '/login' && to.query.redirect === '/guest')) rememberGuestInvitation(null)
+    })
     const telegramInitData = readTelegramInitData(window.location.hash)
     let storage: Storage | undefined
     try {
@@ -50,6 +57,12 @@ export default defineNuxtPlugin({
         catch { /* The current Mini App session stays pinned in memory. */ }
       },
       continueTelegramLaunch: async (startParam) => {
+        if (isTelegramGuest(startParam)) {
+          forgetInvitation()
+          rememberGuestInvitation(readTelegramGuest(startParam))
+          await navigateTo('/guest', { replace: true })
+          return
+        }
         if (!isTelegramInvitation(startParam)) return
         forgetInvitation()
         const token = readTelegramInvitation(startParam)

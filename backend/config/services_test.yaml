@@ -71,6 +71,10 @@ services:
         public: true
         tags: ['controller.service_arguments']
 
+    test.guest_claims:
+        alias: App\IdentityAccess\Application\Guests\GuestClaims
+        public: true
+
     test.invitation_service:
         alias: App\Invitations\Application\InvitationService
         public: true

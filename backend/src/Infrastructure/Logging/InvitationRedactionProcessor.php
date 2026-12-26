@@ -15,7 +15,7 @@ final class InvitationRedactionProcessor
     private const array SENSITIVE_KEYS = [
         'accessToken', 'authorization', 'ciphertext', 'cookie', 'csrfToken',
         'encryptedPayload', 'jwt', 'password', 'passwordHash', 'payload',
-        'privateKey', 'refreshToken', 'secret', 'setCookie', 'token', 'tokenHash',
+        'privateKey', 'refreshToken', 'secret', 'setCookie', 'token', 'tokenHash', 'verificationCode',
     ];
 
     public function __invoke(LogRecord $record): LogRecord
@@ -27,10 +27,13 @@ final class InvitationRedactionProcessor
     {
         return (string) preg_replace([
             '/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[A-Za-z0-9_-]{43}/i',
+            '/\bguest_[A-Za-z0-9_-]{60,}/',
+            '/(\bverification[-_]?code["\']?\s*[:=]\s*["\']?)\d{6}/i',
             '/\brt\.[A-Za-z0-9_-]{20,}\b/',
             '/\brt2\.[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}\b/i',
             '/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/',
             '/\bv\d+\.[A-Za-z0-9_-]{20,}(?:\.[A-Za-z0-9_-]{20,})?\b/',
+            '/(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{1,16}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/',
             '/\b(?:sha256:)?[a-f0-9]{64}\b/i',
             '/([?&]token=)[^\s&"\']+/i',
             '/(authorization\s*[:=]\s*bearer\s+)[^\s,;]+/i',
@@ -44,9 +47,12 @@ final class InvitationRedactionProcessor
             '~(?:[A-Z]:\\\\|/(?:home|var|tmp|workspace)/)[^\s"\']+~i',
         ], [
             '[redacted invitation]',
+            '[redacted guest invitation]',
+            '$1[redacted]',
             '[redacted refresh token]',
             '[redacted refresh token]',
             '[redacted jwt]',
+            '[redacted token]',
             '[redacted token]',
             '[redacted hash]',
             '$1[redacted]',

@@ -12,7 +12,7 @@ const route = useRoute()
 const { state } = useCurrentUser()
 const { item: transfer, etag, pending, error, load } = useFinancialDetail<TransferView>(() => '/v1/transfers/' + encodeURIComponent(String(route.params.id)))
 
-const { t } = useTranslation()
+const { t, personLabel } = useTranslation()
 </script>
 
 <template>
@@ -51,7 +51,7 @@ const { t } = useTranslation()
         {{ t('Credited') }} · {{ formatMoney(transfer.creditedAmount ?? 0, transfer.shareCurrency, locale) }}.
         {{ t('Overpayment') }} · {{ formatMoney(transfer.excessAmount, transfer.currency, locale) }}.
       </UiText>
-      <UiText>{{ transfer.sender.name }} → {{ transfer.receiver.name }}</UiText>
+      <UiText>{{ personLabel(transfer.sender) }} → {{ personLabel(transfer.receiver) }}</UiText>
       <UiText v-if="!transfer.sender.isActive || !transfer.receiver.isActive">
         {{ t('One of these accounts is inactive.') }}
       </UiText>

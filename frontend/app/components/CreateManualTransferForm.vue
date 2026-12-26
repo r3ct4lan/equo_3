@@ -113,7 +113,7 @@ function clear(): void {
 watch(() => [state.value.status, state.value.user?.id, props.connect.id], clear)
 onBeforeUnmount(clear)
 
-const { t } = useTranslation()
+const { t, personLabel } = useTranslation()
 const counterpartLabel = computed(() => props.expense?.outgoing ? t('Who received the money?') : t('Who transferred money?'))
 function changeCounterparty(id: string) {
   if (!pending.value && !uncertain.value) emit('counterparty', id)
@@ -151,7 +151,7 @@ function changeCounterparty(id: string) {
           id="payment-counterparty"
           :label="counterpartLabel"
           :model-value="expense.user.id"
-          :options="counterparties.map(option => ({ value: option.user.id, label: option.user.name }))"
+          :options="counterparties.map(option => ({ value: option.user.id, label: personLabel(option.user) }))"
           :disabled="pending || uncertain"
           required
           @change="changeCounterparty"
@@ -166,7 +166,7 @@ function changeCounterparty(id: string) {
           id="payment-direction"
           v-model="direction"
           :label="t('Who transferred money?')"
-          :options="[{ value: 'you', label: `${t('You')} → ${connect.otherUser.name}` }, { value: 'other', label: `${connect.otherUser.name} → ${t('You')}` }]"
+          :options="[{ value: 'you', label: `${t('You')} → ${personLabel(connect.otherUser)}` }, { value: 'other', label: `${personLabel(connect.otherUser)} → ${t('You')}` }]"
           :disabled="pending || uncertain || !connect.canCreateTransfer"
           required
         />

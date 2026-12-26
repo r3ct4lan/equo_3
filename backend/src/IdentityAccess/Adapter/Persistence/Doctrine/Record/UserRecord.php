@@ -13,6 +13,7 @@ use Symfony\Component\Serializer\Attribute\Ignore;
 
 #[ORM\Entity]
 #[ORM\Table(name: 'app_user')]
+#[ORM\Index(name: 'idx_app_user_guest_owner', columns: ['guest_owner_id'])]
 #[ORM\UniqueConstraint(name: 'uniq_app_user_email', columns: ['email'])]
 #[ORM\UniqueConstraint(name: 'uniq_app_user_telegram_id', columns: ['telegram_id'])]
 class UserRecord
@@ -44,6 +45,8 @@ class UserRecord
         private ?self $mergedInto = null,
         #[ORM\Column(type: Types::STRING, length: 3, options: ['default' => 'EUR'])]
         private string $currency = 'EUR',
+        #[ORM\Column(name: 'guest_owner_id', type: Types::GUID, nullable: true)]
+        private ?string $guestOwnerId = null,
     ) {
     }
 
@@ -104,6 +107,11 @@ class UserRecord
         return $this->telegramId;
     }
 
+    public function isGuest(): bool
+    {
+        return null !== $this->guestOwnerId;
+    }
+
     public function isActive(): bool
     {
         return $this->isActive;
@@ -126,8 +134,8 @@ class UserRecord
 
     public function activate(): void
     {
-        if (null !== $this->mergedInto) {
-            throw new LogicException('Absorbed accounts cannot be activated.');
+        if ($this->isGuest() || null !== $this->mergedInto) {
+            throw new LogicException('Guests and absorbed accounts cannot be activated.');
         }
         $this->isActive = true;
     }

@@ -798,6 +798,329 @@ final class FinancialHttpTest extends WebTestCase
         $this->failure(401, 'AUTHENTICATION_REQUIRED');
     }
 
+    private function addGuest(?string $guest = null): string
+    {
+        $guest ??= Uuid::v4()->toRfc4122();
+        $this->db->insert('app_user', ['id' => $guest, 'name' => 'Guest Boris', 'guest_owner_id' => $this->users[0], 'is_active' => 1, 'created_at' => '2026-12-19 00:00:00+00']);
+        $this->addConnection($this->users[0], $guest);
+
+        return $guest;
+    }
+
+    public function testGuestPayerAndRepaymentAreVisibleInOwnerBalanceAndHistory(): void
+    {
+        $owner = $this->users[0];
+        $guest = $this->addGuest();
+        $brief = ['id' => $guest, 'name' => 'Guest Boris', 'isActive' => true, 'isGuest' => true];
+        $this->request('GET', '/api/v1/debt-people?q=Boris');
+        self::assertEquals([$brief + ['email' => null]], $this->body()['items']);
+        $command = array_replace($this->command(), ['payerId' => $guest, 'participantIds' => [$owner], 'totalAmount' => 3000]);
+        $this->request('POST', '/api/v1/debts', 0, $command, Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        $debt = $this->body();
+        self::assertSame($brief, $debt['payer']);
+        self::assertArrayNotHasKey('isGuest', $debt['createdBy']);
+        $participants = array_column($debt['participants'], null, 'isPayer');
+        self::assertSame($brief, $participants[1]['user']);
+        $connect = '/api/v1/connects/'.$participants[1]['connectId'];
+        $this->request('GET', $connect);
+        self::assertSame($brief, $this->body()['otherUser']);
+        self::assertTrue($this->body()['canManageGuest']);
+        self::assertTrue($this->body()['canCreateDebt']);
+        self::assertSame(-1500, $this->body()['balanceAmount']);
+
+        $payment = ['senderId' => $owner, 'receiverId' => $guest, 'amount' => 1000, 'relatedTransferId' => $participants[0]['transferId']];
+        $this->request('POST', $connect.'/transfers', 0, $payment, Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        self::assertSame($brief, $this->body()['receiver']);
+        $this->request('GET', $connect);
+        self::assertSame(-500, $this->body()['balanceAmount']);
+        $this->request('GET', $connect.'/transfers');
+        $history = array_column($this->body()['items'], null, 'type');
+        self::assertSame($brief, $history['DEBT_SHARE']['sender']);
+        self::assertSame(500, $history['DEBT_SHARE']['remainingAmount']);
+        self::assertSame($owner, $history['MANUAL']['createdBy']['id']);
+    }
+
+    public function testAutomaticGuestConnectionAllowsOnlyOwnPairPaymentsAndKeepsExpenseHistory(): void
+    {
+        [$owner, $peer] = $this->users;
+        $guest = $this->addGuest();
+        $input = $this->groupExpense(7000, 5000, 2);
+        $input['payers'][1]['userId'] = $guest;
+        $input['participantIds'][] = $guest;
+        $input['receipt'] = ['uploadId' => null, 'discount' => 0, 'remainder' => [], 'lines' => [
+            ['name' => 'Dinner', 'quantity' => '1', 'amount' => 12000, 'assignments' => [$owner => null, $guest => null, $peer => null]],
+        ]];
+        $debt = $this->saveGroupExpense($input);
+        self::assertEquals([$peer.'/'.$owner => 3000, $peer.'/'.$guest => 1000], $this->pendingAmounts($debt, 1));
+        $payer = $this->body()['payers'][1];
+        self::assertTrue($payer['user']['isGuest']);
+        $connect = '/api/v1/connects/'.$payer['connectId'];
+        $this->request('GET', $connect, 1);
+        self::assertArrayNotHasKey('canManageGuest', $this->body());
+        self::assertFalse($this->body()['canCreateDebt']);
+        self::assertTrue($this->body()['canCreateTransfer']);
+        self::assertSame(-1000, $this->body()['balanceAmount']);
+        $this->request('GET', $connect.'/transfers', 0);
+        $this->failure(404, 'RESOURCE_NOT_FOUND');
+        $this->request('POST', $connect.'/transfers', 1, ['senderId' => $peer, 'receiverId' => $guest, 'amount' => 1000, 'relatedDebtId' => $debt], Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        self::assertSame([$peer.'/'.$owner => 3000], $this->pendingAmounts($debt, 1));
+        $this->request('POST', $connect.'/transfers', 1, ['senderId' => $guest, 'receiverId' => $peer, 'amount' => 250], Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        self::assertSame($peer, $this->body()['createdBy']['id']);
+        self::assertTrue($this->body()['sender']['isGuest']);
+        self::assertTrue($this->body()['canEdit']);
+        $this->request('GET', $connect.'/transfers', 1);
+        self::assertCount(3, $this->body()['items']);
+    }
+
+    public function testGuestReceiptAssignmentsCanBeRevisedAndRemovedWithoutLosingContribution(): void
+    {
+        $owner = $this->users[0];
+        $guest = $this->addGuest();
+        $input = [
+            'title' => 'Lunch', 'currency' => 'EUR', 'totalAmount' => 3000,
+            'participantIds' => [$owner, $guest], 'payers' => [['userId' => $guest, 'amount' => 3000]],
+            'receipt' => [
+                'uploadId' => null, 'discount' => 0,
+                'lines' => [['name' => 'Pizza', 'quantity' => '1', 'amount' => 2000, 'method' => 'percent', 'assignments' => [$owner => 25, $guest => 75]]],
+                'remainderMethod' => 'parts', 'remainder' => [$owner => 3, $guest => 1],
+            ],
+        ];
+        $path = '/api/v1/debts/'.$this->saveGroupExpense($input);
+        $this->request('GET', $path);
+        self::assertEquals($input['receipt'] + ['photos' => []], $this->body()['receipt']);
+        self::assertEqualsCanonicalizing([1250, 1750], array_column($this->body()['participants'], 'shareAmount'));
+
+        $input['receipt']['lines'][0]['method'] = 'exact';
+        $input['receipt']['lines'][0]['assignments'] = [$owner => 1000, $guest => 1000];
+        $this->request('PUT', $path, 0, $input, etag: '"1"');
+        self::assertResponseIsSuccessful();
+        $this->request('GET', $path);
+        self::assertEquals($input['receipt'] + ['photos' => []], $this->body()['receipt']);
+        $input['participantIds'] = [$owner];
+        $input['receipt']['lines'][0]['assignments'] = [$owner => 2000];
+        $input['receipt']['remainder'] = [$owner => 1];
+        $this->request('PUT', $path, 0, $input, etag: '"2"');
+        self::assertResponseIsSuccessful();
+        $this->request('GET', $path);
+        self::assertSame([$owner], array_column(array_column($this->body()['participants'], 'user'), 'id'));
+        self::assertSame($guest, $this->body()['payers'][0]['user']['id']);
+        self::assertTrue($this->body()['payers'][0]['user']['isGuest']);
+        self::assertSame(3000, $this->body()['obligations'][0]['remainingAmount']);
+    }
+
+    public function testAutomaticConnectionDoesNotAllowSelectionOfAnotherUsersGuest(): void
+    {
+        [$owner, $peer] = $this->users;
+        $guest = $this->addGuest();
+        $shared = array_replace($this->command(), ['participantIds' => [$peer, $guest]]);
+        $this->request('POST', '/api/v1/debts', 0, $shared, Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        $this->request('GET', '/api/v1/debt-people?ids='.$guest.'&debtId='.$this->body()['id']);
+        self::assertSame([$guest], array_column($this->body()['items'], 'id'));
+        foreach (['q=Boris', 'ids='.$guest] as $query) {
+            $this->request('GET', '/api/v1/debt-people?'.$query, 1);
+            self::assertResponseIsSuccessful();
+            self::assertSame([], $this->body()['items']);
+        }
+
+        $valid = ['title' => 'Lunch', 'currency' => 'EUR', 'totalAmount' => 1200, 'participantIds' => [$owner, $peer], 'payers' => [['userId' => $peer, 'amount' => 1200]]];
+        $this->request('POST', '/api/v1/debts', 1, $valid, Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        $path = '/api/v1/debts/'.$this->body()['id'];
+        foreach ([
+            ['participantIds' => [$owner, $peer, $guest]],
+            ['payers' => [['userId' => $guest, 'amount' => 1200]]],
+            ['payers' => [['userId' => $peer, 'amount' => 700], ['userId' => $guest, 'amount' => 500]]],
+        ] as $changes) {
+            $input = array_replace($valid, $changes);
+            $this->request('POST', '/api/v1/debts', 1, $input, Uuid::v4()->toRfc4122());
+            $this->failure(422, 'INVALID_PARTICIPANT');
+            $this->request('PUT', $path, 1, $input, etag: '"1"');
+            $this->failure(422, 'INVALID_PARTICIPANT');
+        }
+        $valid['receipt'] = ['uploadId' => null, 'discount' => 0, 'remainder' => [], 'lines' => [
+            ['name' => 'Soup', 'quantity' => '1', 'amount' => 1200, 'method' => 'exact', 'assignments' => [$owner => 600, $peer => 600]],
+        ]];
+        $this->request('POST', '/api/v1/debts', 1, $valid, Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        $path = '/api/v1/debts/'.$this->body()['id'];
+        $valid['participantIds'][] = $guest;
+        foreach ([0, 600] as $amount) {
+            $valid['receipt']['lines'][0]['assignments'] = [$owner => 600, $peer => 600 - $amount, $guest => $amount];
+            $this->request('POST', '/api/v1/debts', 1, $valid, Uuid::v4()->toRfc4122());
+            $this->failure(422, 'INVALID_PARTICIPANT');
+            $this->request('PUT', $path, 1, $valid, etag: '"1"');
+            $this->failure(422, 'INVALID_PARTICIPANT');
+        }
+    }
+
+    private function linkGuestToAccount(string $guest, int $candidate, ?string $privateExpense = null): void
+    {
+        $sessions = [];
+        foreach ($this->users as $user) {
+            $session = Uuid::v4()->toRfc4122();
+            $this->db->insert('user_session', [
+                'id' => $session, 'user_id' => $user, 'refresh_token_hash' => $session,
+                'created_at' => (new DateTimeImmutable('-1 hour'))->format(DATE_ATOM),
+                'expires_at' => (new DateTimeImmutable('+1 day'))->format(DATE_ATOM),
+            ]);
+            $sessions[] = self::getContainer()->get(AccessTokenIssuerPort::class)->issue($user, $session)->accessToken;
+        }
+        $this->access = $sessions;
+        $path = '/api/v1/guests/'.$guest;
+        $this->request('POST', $path.'/invitations');
+        self::assertResponseStatusCodeSame(200);
+        $this->request('POST', '/api/v1/guest-invitations/claim', $candidate, ['token' => $this->body()['token']]);
+        self::assertResponseStatusCodeSame(200);
+        $claim = $this->body();
+        if (null !== $privateExpense) {
+            foreach (['', '/photos/1'] as $resource) {
+                $this->request('GET', '/api/v1/debts/'.$privateExpense.$resource, $candidate);
+                self::assertResponseStatusCodeSame(404);
+            }
+        }
+
+        $this->request('POST', $path.'/confirm', 0, ['claimId' => $claim['claimId'], 'verificationCode' => $claim['verificationCode']]);
+        self::assertResponseStatusCodeSame(200);
+        self::assertSame(['status' => 'linked'], $this->body());
+        $this->request('GET', '/api/v1/guests');
+        self::assertSame([], $this->body()['items']);
+        $this->request('GET', '/api/v1/debt-people?ids='.$guest);
+        self::assertSame([], $this->body()['items']);
+    }
+
+    public function testGuestLinkPreservesWhichCreditorIsOwedWhenAmountsTie(): void
+    {
+        [$owner, $first, $second, $payer] = $this->users;
+        $peer = min($first, $second);
+        $candidate = max($first, $second);
+        $viewer = $candidate === $first ? 1 : 2;
+        $guest = $this->addGuest('00000000-0000-4000-8000-000000000001');
+        $this->addConnection($owner, $payer);
+        $expected = [];
+        // Ties affect both the recipient and the allocation of an extra cent.
+        foreach ([[4000, 4000], [202, 200]] as [$left, $right]) {
+            $expense = $this->groupExpense($left, $right);
+            $expense['payers'][1]['userId'] = $payer;
+            $expense['participantIds'] = [$owner, $payer, $peer, $guest];
+            $id = $this->saveGroupExpense($expense);
+            $before = $this->pendingAmounts($id, 0);
+            self::assertGreaterThanOrEqual(2, count($before));
+            foreach ($before as $direction => $amount) {
+                $expected[$id][str_replace($guest, $candidate, $direction)] = $amount;
+            }
+        }
+        $this->linkGuestToAccount($guest, $viewer);
+        foreach ($expected as $id => $directions) {
+            self::assertEquals($directions, $this->pendingAmounts($id, 0));
+        }
+    }
+
+    public function testGuestLinkKeepsPaidReceiptAndExistingAccountHistoryPrivate(): void
+    {
+        [$owner, $peer, $candidate] = $this->users;
+        $guest = $this->addGuest();
+        $this->request('GET', '/api/v1/connects', 2);
+        $existing = $this->body()['items'][0]['id'];
+        $prior = $this->addManualTransfer($existing, $owner, $candidate, 700);
+        $photo = 'data:image/png;base64,'.base64_encode((string) file_get_contents(__DIR__.'/../../receipts/coffee-1.png'));
+        $this->request('POST', '/api/v1/debts/receipt-uploads', 0, ['photos' => [$photo]], Uuid::v4()->toRfc4122());
+        $input = $this->groupExpense(7000, 5000, 2);
+        $input['payers'][1]['userId'] = $guest;
+        $input['participantIds'][] = $guest;
+        $input['receipt'] = ['uploadId' => $this->body()['id'], 'discount' => 0, 'remainder' => [], 'lines' => [
+            ['name' => 'Dinner', 'quantity' => '1', 'amount' => 12000, 'assignments' => [$owner => null, $guest => null, $peer => null]],
+        ]];
+        $id = $this->saveGroupExpense($input);
+        self::assertEquals([$peer.'/'.$owner => 3000, $peer.'/'.$guest => 1000], $this->pendingAmounts($id, 1));
+        $pair = $this->body()['payers'][1]['connectId'];
+        $this->request('POST', '/api/v1/connects/'.$pair.'/transfers', 1, [
+            'senderId' => $peer, 'receiverId' => $guest, 'amount' => 1000, 'relatedDebtId' => $id,
+        ], Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        $payment = $this->body()['id'];
+        $this->linkGuestToAccount($guest, 2, $id);
+
+        self::assertSame([$peer.'/'.$owner => 3000], $this->pendingAmounts($id, 2));
+        $detail = $this->body();
+        self::assertSame([7000, 5000], array_column($detail['payers'], 'amount'));
+        self::assertSame($candidate, $detail['payers'][1]['user']['id']);
+        self::assertArrayNotHasKey('isGuest', $detail['payers'][1]['user']);
+        self::assertSame([4000, 4000, 4000], array_column($detail['participants'], 'shareAmount'));
+        self::assertEquals([$owner => null, $peer => null, $candidate => null], $detail['receipt']['lines'][0]['assignments']);
+        $this->request('GET', '/api/v1/debts/'.$id.'/photos/1', 2);
+        self::assertResponseIsSuccessful();
+        $this->request('GET', '/api/v1/transfers/'.$prior, 2);
+        self::assertSame($existing, $this->body()['connectId']);
+        self::assertSame(700, $this->body()['amount']);
+        $this->request('GET', '/api/v1/connects/'.$pair.'/transfers', 2);
+        $history = array_values(array_filter($this->body()['items'], static fn (array $row): bool => 'MANUAL' === $row['type']));
+        self::assertCount(1, $history);
+        self::assertSame($payment, $history[0]['id']);
+        self::assertSame($candidate, $history[0]['receiver']['id']);
+        self::assertSame($peer, $history[0]['createdBy']['id']);
+        $this->request('GET', '/api/v1/transfers/'.$payment, 0);
+        self::assertResponseStatusCodeSame(404);
+        $this->request('GET', '/api/v1/connects/'.$pair.'/transfers', 0);
+        self::assertResponseStatusCodeSame(404);
+        $this->request('GET', '/api/v1/connects/'.$existing);
+        self::assertArrayNotHasKey('canManageGuest', $this->body());
+    }
+
+    public function testGuestLinkAfterExclusionKeepsEuroPaymentAndDeletedExpensePermissions(): void
+    {
+        [$owner, $peer, , $candidate] = $this->users;
+        $guest = $this->addGuest();
+        $input = array_replace($this->command(), [
+            'participantIds' => [$peer, $guest], 'currency' => 'RSD', 'manualRate' => '120', 'totalAmount' => 150000,
+            'split' => ['method' => 'exact', 'values' => [$owner => 0, $guest => 120000, $peer => 30000]],
+        ]);
+        $removed = $this->saveGroupExpense($input);
+        $this->request('DELETE', '/api/v1/debts/'.$removed, 0, etag: '"1"');
+        self::assertResponseIsSuccessful();
+
+        $id = $this->saveGroupExpense($input);
+        $member = array_values(array_filter($this->body()['participants'], static fn (array $p): bool => $p['user']['id'] === $guest))[0];
+        $this->request('POST', '/api/v1/connects/'.$member['connectId'].'/transfers', 0, [
+            'senderId' => $guest, 'receiverId' => $owner, 'amount' => 500, 'currency' => 'EUR',
+            'manualRate' => '120', 'relatedTransferId' => $member['transferId'],
+        ], Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        $payment = $this->body()['id'];
+        unset($input['payerId'], $input['split']['values'][$guest]);
+        $input['participantIds'] = [$peer];
+        $input['split']['values'][$owner] = 120000;
+        $this->request('PUT', '/api/v1/debts/'.$id, 0, $input, etag: '"1"');
+        self::assertResponseIsSuccessful();
+        $this->linkGuestToAccount($guest, 3);
+        $this->request('GET', '/api/v1/debts/'.$id, 3);
+        self::assertResponseStatusCodeSame(404);
+        $this->request('GET', '/api/v1/debts/'.$removed, 3);
+        self::assertResponseIsSuccessful();
+        self::assertTrue($this->body()['isDeleted']);
+        self::assertFalse($this->body()['canEdit']);
+        $this->request('GET', '/api/v1/transfers/'.$payment, 3);
+        self::assertResponseIsSuccessful();
+        $manual = $this->body();
+        self::assertSame($member['connectId'], $manual['connectId']);
+        self::assertSame($member['transferId'], $manual['relatedTransferId']);
+        self::assertSame($candidate, $manual['sender']['id']);
+        self::assertSame($owner, $manual['createdBy']['id']);
+        self::assertSame('EUR', $manual['currency']);
+        self::assertSame('120', $manual['settlementRate']);
+        self::assertSame(500, $manual['amount']);
+        self::assertNull($manual['excessAmount']);
+        self::assertNull($manual['debtReference']);
+        $this->request('GET', '/api/v1/transfers/'.$member['transferId'], 3);
+        self::assertResponseIsSuccessful();
+        self::assertTrue($this->body()['isDeleted']);
+        self::assertSame(['id' => $id, 'isAccessible' => false], $this->body()['debtReference']);
+    }
+
     public function testDebtPeopleSearchRespectsConnectionsAndCoParticipantPrivacy(): void
     {
         $debt = $this->create();

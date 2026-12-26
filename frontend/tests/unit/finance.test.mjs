@@ -74,6 +74,23 @@ test('eligible people use all server pages and current active co-participants, a
   assert.deepEqual(result.map(user => user.id), ['co', 'connected', 'non-participating', 'self'])
   assert.deepEqual(calls, ['/v1/connects', '/v1/connects', '/v1/debts', '/v1/debts/debt'])
 })
+test('only the owner can reuse a guest in another expense, even with shared history', async () => {
+  const guest = { id: 'other', name: 'Alex', isActive: true, isGuest: true }
+  const own = { ...guest, id: 'own' }
+  const self = { id: 'me', name: 'Me', isActive: true }
+  const users = await eligibleDebtUsers({
+    protectedRequest: async (path) => {
+      if (path === '/v1/connects') return {
+        items: [{ otherUser: guest, canCreateDebt: false }, { otherUser: own, canManageGuest: true }],
+        pagination: { nextCursor: null }
+      }
+      if (path === '/v1/debts') return { items: [{ id: 'expense' }], pagination: { nextCursor: null } }
+      return { participants: [{ user: guest }], payers: [{ user: { ...guest, id: 'other-payer' } }] }
+    }
+  }, self, () => true)
+  assert.deepEqual(users.map(user => user.id), ['own', 'me'])
+})
+
 test('eligibility stops before making a request for a changed session', async () => {
   let calls = 0
   await assert.rejects(eligibleDebtUsers({

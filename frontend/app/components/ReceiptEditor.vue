@@ -8,7 +8,7 @@ import { formatMoney } from '~/utils/money'
 const props = defineProps<{ currency: string, total: string, debtId?: string }>()
 const draft = defineModel<ReceiptDraft>({ required: true })
 const people = defineModel<BriefUser[]>('people', { required: true })
-const { t } = useTranslation()
+const { t, personLabel } = useTranslation()
 const { locale } = useLocale()
 const difference = computed(() => receiptDifference(draft.value, props.total, props.currency))
 watch(difference, (amount) => {
@@ -41,7 +41,7 @@ function lineTotal(row: EditableLine): string {
 }
 
 function participants(row: EditableLine): string {
-  const names = people.value.filter(person => Object.hasOwn(row.assignments, person.id)).map(person => person.name)
+  const names = people.value.filter(person => Object.hasOwn(row.assignments, person.id)).map(personLabel)
   if (!names.length) return t('Choose people')
   if (names.length <= 2) return names.join(', ')
   const category = pluralRules.value.select(names.length)

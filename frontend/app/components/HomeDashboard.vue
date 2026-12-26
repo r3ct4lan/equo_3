@@ -2,7 +2,7 @@
 const { state } = useCurrentUser()
 const { data, pending, error, load } = useDashboard()
 
-const { t } = useTranslation()
+const { t, personLabel } = useTranslation()
 </script>
 
 <template>
@@ -93,7 +93,7 @@ const { t } = useTranslation()
             :currency="expense.currency"
             :viewer-currency="expense.viewerCurrency"
             :equivalent-amount="expense.equivalentAmount"
-            :payer-name="expense.payer.name"
+            :payer-name="personLabel(expense.payer)"
             :payers="expense.payers"
             :created-at="expense.createdAt"
           />

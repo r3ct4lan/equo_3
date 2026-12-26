@@ -5,7 +5,7 @@ import type { ExpensePayer } from '~/types/finance'
 import { formatMoney } from '~/utils/money'
 
 const { locale } = useLocale()
-const { t } = useTranslation()
+const { t, personLabel } = useTranslation()
 
 const props = defineProps<{
   to: LinkTo
@@ -64,7 +64,7 @@ const showOriginal = computed(() => props.viewerCurrency && props.viewerCurrency
           v-for="(payer, index) in payers"
           :key="payer.user.id"
           class="wrap-anywhere"
-        >{{ index ? ', ' : '' }}{{ payer.user.name }}{{ payer.user.isActive ? '' : t(' (inactive)') }} · {{ formatMoney(payer.amount, currency, locale) }}</span>
+        >{{ index ? ', ' : '' }}{{ personLabel(payer.user) }}{{ payer.user.isActive ? '' : t(' (inactive)') }} · {{ formatMoney(payer.amount, currency, locale) }}</span>
       </template>
       <template v-else>
         {{ payerName }}

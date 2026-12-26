@@ -21,7 +21,7 @@ final readonly class DebtViews
     {
     }
 
-    /** @return array{id:string,name:string,isActive:bool} */
+    /** @return array{id:string,name:string,isActive:bool,isGuest?:true} */
     public function user(string $id): array
     {
         $a = $this->accounts->find($id);
@@ -29,7 +29,7 @@ final readonly class DebtViews
             throw new ApplicationFailure(ApplicationFailureCode::DebtNotAvailable);
         }
 
-        return ['id' => $a->id, 'name' => $a->name, 'isActive' => $a->isActive];
+        return $a->brief();
     }
 
     /** @return array<string,mixed> */

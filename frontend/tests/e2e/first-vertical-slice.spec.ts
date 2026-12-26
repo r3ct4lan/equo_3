@@ -3612,3 +3612,93 @@ test('Mini App records two contributions and a web debtor repays the other credi
     await viewer.close()
   }
 })
+
+for (const miniApp of [false, true]) {
+  test((miniApp ? 'Mini App' : 'Web') + ' links a guest expense only after both people confirm', async ({ page, browser, request }) => {
+    test.setTimeout(120_000)
+    const sender = 600000000 + 2 * Math.floor(Math.random() * 10000000)
+    if (miniApp) await openTelegramMiniApp(page, sender, 'Dinner host')
+    else await login(page, await createActiveUser(request), '/', false)
+
+    await page.getByRole('button', { name: 'Add someone without an account', exact: true }).click()
+    await page.getByLabel('Participant name', { exact: true }).fill('Dinner guest')
+    const created = page.waitForResponse(r => r.url().endsWith('/api/v1/guests') && r.request().method() === 'POST')
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    const response = await created
+    expect(response.status()).toBe(201)
+    const guest = await response.json() as { id: string, connectId: string }
+    const connection = '/connects/' + guest.connectId
+    await expect(page).toHaveURL(baseUrl + connection)
+    await expect(page.getByText('No account', { exact: true }).first()).toBeVisible()
+    await page.goto('/debts/new')
+    await waitForNuxtHydration(page)
+    await page.getByLabel('Title', { exact: true }).fill('Shared dinner before signup')
+    await page.getByLabel('Amount', { exact: true }).fill('20.00')
+    await setPerson(page.getByTestId('expense-people'), guest.id, true)
+    const saved = page.waitForResponse(r => r.url().endsWith('/api/v1/debts') && r.request().method() === 'POST')
+    await page.getByRole('button', { name: 'Create expense', exact: true }).click()
+    expect((await saved).status()).toBe(201)
+    const expense = await (await saved).json() as { id: string }
+    await expect(page).toHaveURL(baseUrl + '/debts/' + expense.id)
+
+    await page.goto(connection)
+    await waitForNuxtHydration(page)
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+    await page.getByRole('button', { name: 'Create link', exact: true }).click()
+    await page.getByRole('button', { name: 'Copy link', exact: true }).click()
+    await expect(page.getByText('Link copied.', { exact: true })).toBeVisible()
+    const link = new URL(await page.evaluate(() => navigator.clipboard.readText()))
+    const context = await newSecureContext(browser)
+    try {
+      const candidate = await context.newPage()
+      let claims = 0
+      candidate.on('request', (r) => {
+        if (r.url().endsWith('/api/v1/guest-invitations/claim')) claims++
+      })
+      if (miniApp) {
+        expect(link.origin + link.pathname).toBe('https://t.me/EquoE2eBot')
+        const launch = link.searchParams.get('startapp') ?? ''
+        expect(launch.startsWith('guest_')).toBe(true)
+        await openTelegramMiniApp(candidate, sender + 1, 'Dinner member', launch)
+      }
+      else {
+        expect(link.pathname).toBe('/guest')
+        expect(link.hash.length > 44).toBe(true)
+        const email = await createActiveUser(request)
+        await followSecretUrl(candidate, link.href)
+        await expect.poll(() => new URL(candidate.url()).pathname === '/guest' && !new URL(candidate.url()).hash).toBe(true)
+        await expectNoPersistentSecrets(candidate, [link.hash.slice(1)])
+        await candidate.locator('main').getByRole('link', { name: 'Sign in', exact: true }).click()
+        await candidate.getByLabel('Email').fill(email)
+        await candidate.getByLabel('Password').fill(testPassword)
+        await routeNextLoginFromUniqueIp(candidate)
+        await candidate.getByRole('button', { name: 'Sign in', exact: true }).click()
+      }
+      const consent = candidate.getByRole('button', { name: 'That’s me', exact: true })
+      await expect(consent).toBeVisible()
+      expect(claims).toBe(0)
+      await consent.click()
+      const code = (await candidate.locator('#guest-code').innerText()).trim()
+      expect(/^\d{6}$/u.test(code)).toBe(true)
+      expect(claims).toBe(1)
+      await page.getByRole('button', { name: 'Refresh status', exact: true }).click()
+      const field = page.getByLabel('Verification code', { exact: true })
+      await expect(field).toBeEditable()
+      await field.evaluate((element: HTMLInputElement, value) => {
+        element.value = value
+        element.dispatchEvent(new Event('input', { bubbles: true }))
+      }, code)
+      const linked = page.waitForResponse(r => r.url().endsWith('/guests/' + guest.id + '/confirm'))
+      await page.getByRole('button', { name: 'Confirm link', exact: true }).click()
+      expect((await linked).status()).toBe(200)
+      await expect(page).toHaveURL(baseUrl + '/connects')
+      await expect(page.getByText('Dinner guest', { exact: true })).toHaveCount(0)
+      await candidate.goto('/debts/' + expense.id)
+      await expect(candidate.locator('main')).toContainText('Shared dinner before signup')
+      await expect(candidate.getByRole('link', { name: 'Edit expense', exact: true })).toHaveCount(0)
+    }
+    finally {
+      await context.close()
+    }
+  })
+}

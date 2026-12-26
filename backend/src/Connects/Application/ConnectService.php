@@ -121,7 +121,19 @@ final readonly class ConnectService implements ConnectAccess
         if (null === $other || null === $viewer) {
             throw new ApplicationFailure(ApplicationFailureCode::ResourceNotFound);
         }
-        $view = ['id' => $connect->id, 'otherUser' => ['id' => $other->id, 'name' => $other->name, 'isActive' => $other->isActive], 'currency' => $viewer->currency, 'balanceAmount' => $this->balances->balance($connect->id, $viewerId), 'canCreateDebt' => $viewer->isActive && $other->isActive, 'canCreateTransfer' => $viewer->isActive && $other->isActive, 'createdAt' => self::date($connect->createdAt)];
+        $active = $viewer->isActive && $other->isActive;
+        $view = [
+            'id' => $connect->id,
+            'otherUser' => $other->brief(),
+            'currency' => $viewer->currency,
+            'balanceAmount' => $this->balances->balance($connect->id, $viewerId),
+            'canCreateDebt' => $active && $other->canJoinDebtBy($viewerId),
+            'canCreateTransfer' => $active,
+            'createdAt' => self::date($connect->createdAt),
+        ];
+        if ($other->guestOwnerId === $viewerId) {
+            $view['canManageGuest'] = true;
+        }
         if (!$other->isActive) {
             $view['restriction'] = ['code' => 'OTHER_USER_INACTIVE', 'message' => 'New financial operations are unavailable until the user reactivates the account.'];
         }

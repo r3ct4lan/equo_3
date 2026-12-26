@@ -14,7 +14,7 @@ use RuntimeException;
 
 final readonly class DoctrineAccountDeactivationRepository implements AccountDeactivationRepositoryPort
 {
-    public function __construct(private EntityManagerInterface $entityManager)
+    public function __construct(private EntityManagerInterface $entityManager, private DoctrineGuestInvitations $invitations)
     {
     }
 
@@ -36,6 +36,7 @@ final readonly class DoctrineAccountDeactivationRepository implements AccountDea
             throw new RuntimeException('Account deactivation owner was not found.');
         }
 
+        $this->invitations->revokeForAccount($userId);
         $user->deactivate();
     }
 }

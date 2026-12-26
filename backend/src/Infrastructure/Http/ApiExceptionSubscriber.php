@@ -105,6 +105,8 @@ final readonly class ApiExceptionSubscriber implements EventSubscriberInterface
                 ApplicationFailureCode::InvalidCredentials => $this->definition(Response::HTTP_UNAUTHORIZED, 'INVALID_CREDENTIALS', 'Email or password is incorrect.'),
                 ApplicationFailureCode::TelegramAuthenticationFailed => $this->definition(Response::HTTP_UNAUTHORIZED, 'TELEGRAM_AUTHENTICATION_FAILED', 'Telegram sign-in could not be verified.'),
                 ApplicationFailureCode::CredentialConflict => $this->definition(Response::HTTP_CONFLICT, 'CREDENTIAL_CONFLICT', 'Sign-in methods changed. Start the request again.'),
+                ApplicationFailureCode::GuestConflict => $this->definition(409, 'GUEST_CONFLICT', 'This guest and account have overlapping records.'),
+                ApplicationFailureCode::GuestClaimPending => $this->definition(409, 'GUEST_CLAIM_PENDING', 'Review or revoke the pending claim first.'),
                 ApplicationFailureCode::MergeBusy => $this->definition(Response::HTTP_CONFLICT, 'MERGE_BUSY', 'The accounts are being updated. Try again.'),
                 ApplicationFailureCode::TelegramUnavailable => $this->definition(Response::HTTP_SERVICE_UNAVAILABLE, 'TELEGRAM_UNAVAILABLE', 'Telegram sign-in is unavailable.'),
                 ApplicationFailureCode::AccountInactive => $this->definition(Response::HTTP_FORBIDDEN, 'ACCOUNT_INACTIVE', 'Account is inactive.'),

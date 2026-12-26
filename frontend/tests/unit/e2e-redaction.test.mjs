@@ -57,3 +57,10 @@ test('keeps Telegram launch and OIDC proof material out of diagnostics', () => {
   const output = redact(input)
   assert.equal(output.includes('opaque-'), false)
 })
+
+test('redacts guest links, Telegram payloads and confirmation codes', () => {
+  const token = 'test_key.' + 'x'.repeat(43)
+  const launch = 'guest_' + Buffer.from(token).toString('base64url')
+  const diagnostic = redact('/guest#' + token + ' start_param=' + launch + ' {"verificationCode":"012345"}')
+  for (const value of [token, launch, '012345']) assert.equal(diagnostic.includes(value), false)
+})

@@ -15,7 +15,7 @@ use LogicException;
 
 final readonly class DoctrineAccountMergeExecution implements AccountMergeExecutionPort
 {
-    public function __construct(private Connection $connection)
+    public function __construct(private Connection $connection, private DoctrineGuestInvitations $invitations)
     {
     }
 
@@ -69,6 +69,10 @@ final readonly class DoctrineAccountMergeExecution implements AccountMergeExecut
 
     public function complete(string $primary, AccountMergePreview $preview, DateTimeImmutable $now): void
     {
+        $this->invitations->revokeForAccount($primary);
+        $this->invitations->revokeForAccount($preview->targetId);
+        $this->connection->update('app_user', ['guest_owner_id' => $primary], ['guest_owner_id' => $preview->targetId]);
+
         $time = $now->format('Y-m-d H:i:s.uP');
         $pending = $this->connection->fetchOne(<<<'SQL'
             SELECT invite.id FROM app_user u INNER JOIN connect_invitation invite ON invite.id = u.pending_invitation_id
