@@ -1,6 +1,7 @@
 import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { renderSVG } from 'uqr'
 import CreateInvitation from '../../app/components/CreateInvitation.vue'
 import InvitationPreview from '../../app/components/InvitationPreview.vue'
 import ConnectsPage from '../../app/pages/connects/index.vue'
@@ -22,6 +23,9 @@ mockNuxtImport('useNuxtApp', original => () => new Proxy(original(), {
 mockNuxtImport('navigateTo', () => navigation)
 
 const preview = { inviter: { id: 'author', name: 'Alex' }, expiresAt: '2026-10-17T12:00:00Z', canAccept: true }
+function matchesQr(src: string | undefined, url: string): boolean {
+  return src === 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(renderSVG(url, { border: 4 }))
+}
 const connect = { id: 'connection', otherUser: { id: 'author', name: 'Alex', isActive: true }, balanceAmount: 0, canCreateDebt: true, canCreateTransfer: true, createdAt: '2026-10-10T12:00:00Z', invitationOutcome: 'created' as const }
 function signedIn(id = 'acceptor'): void {
   useCurrentUser().setAuthenticated({ id, name: 'Person', email: 'person@example.test', isActive: true, createdAt: '2026-10-10T12:00:00Z' })
@@ -121,7 +125,82 @@ describe('Connect invitation journey', () => {
     const startParam = copied.searchParams.get('startapp') ?? ''
     expect(startParam).toMatch(/^invite_[A-Za-z0-9_-]+$/)
     expect(atob(startParam.slice(7).replaceAll('-', '+').replaceAll('_', '/'))).toBe(token)
+    await wrapper.findAll('button').find(button => button.text() === 'Show QR code')!.trigger('click')
+    expect(matchesQr(wrapper.get('img').attributes('src'), copied.href)).toBe(true)
+    expect(wrapper.html().includes(token)).toBe(false)
+    expect(auth.protectedRequest).toHaveBeenCalledTimes(1)
     wrapper.unmount()
+  })
+
+  it('retries the same issuance and rotates the key, shared URL and QR only on explicit creation', async () => {
+    signedIn()
+    const share = vi.fn().mockResolvedValue(undefined)
+    const original = navigator.share
+    Object.defineProperty(navigator, 'share', { configurable: true, value: share })
+    const first = { url: 'https://equo.test/first', expiresAt: preview.expiresAt }
+    const second = { ...first, url: 'https://equo.test/second' }
+    auth.protectedRequest
+      .mockRejectedValueOnce(new ApiClientError({ kind: 'network', code: 'NETWORK_ERROR', message: 'Failure' }))
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(second)
+    const wrapper = await mountSuspended(CreateInvitation)
+    const click = async (label: string) => {
+      await wrapper.findAll('button').find(button => button.text() === label)!.trigger('click')
+      await flushPromises()
+    }
+    try {
+      expect(auth.protectedRequest).not.toHaveBeenCalled()
+      await click('Get invitation')
+      await click('Try again')
+      await click('Show QR code')
+      expect(matchesQr(wrapper.get('img[alt="Invitation QR code"]').attributes('src'), first.url)).toBe(true)
+      await click('Hide QR code')
+      expect(wrapper.find('img').exists()).toBe(false)
+      await click('Show QR code')
+      await click('Share invitation')
+      expect(share).toHaveBeenCalledWith(expect.objectContaining({ url: first.url }))
+      await click('Create another invitation')
+      expect(wrapper.find('img').exists()).toBe(false)
+      await click('Show QR code')
+      expect(matchesQr(wrapper.get('img').attributes('src'), second.url)).toBe(true)
+      await click('Share invitation')
+      expect(share).toHaveBeenLastCalledWith(expect.objectContaining({ url: second.url }))
+      const keys = auth.protectedRequest.mock.calls.map(([, options]) => options.headers['Idempotency-Key'])
+      expect(keys).toHaveLength(3)
+      expect(keys[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+      expect(keys[1]).toBe(keys[0])
+      expect(keys[2]).not.toBe(keys[0])
+    }
+    finally {
+      wrapper.unmount()
+      Object.defineProperty(navigator, 'share', { configurable: true, value: original })
+    }
+  })
+
+  it('keeps copying available in Russian without Web Share when QR rendering fails', async () => {
+    signedIn()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const url = 'https://equo.test/' + 'a'.repeat(4000)
+    auth.protectedRequest.mockResolvedValue({ url, expiresAt: preview.expiresAt })
+    const locale = useState('locale', () => 'en')
+    locale.value = 'ru'
+    const wrapper = await mountSuspended(CreateInvitation)
+    try {
+      await wrapper.get('button').trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain('Создать ещё одно приглашение')
+      expect(wrapper.text()).not.toContain('Поделиться приглашением')
+      await wrapper.findAll('button').find(button => button.text() === 'Показать QR-код')!.trigger('click')
+      expect(wrapper.text()).toContain('QR-код недоступен')
+      await wrapper.findAll('button').find(button => button.text() === 'Скопировать приглашение')!.trigger('click')
+      expect(writeText.mock.calls[0]?.[0] === url).toBe(true)
+      expect(auth.protectedRequest).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      wrapper.unmount()
+      locale.value = 'en'
+    }
   })
 
   it('reports an existing connection as information instead of a new success', async () => {
