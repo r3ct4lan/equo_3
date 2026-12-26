@@ -6,10 +6,11 @@ namespace App\Infrastructure\Idempotency\Persistence\Doctrine;
 
 use App\Connects\Application\Port\ConnectIdempotencyPort;
 use App\Debts\Application\Port\DebtIdempotencyPort;
+use App\Invitations\Application\Port\InvitationIdempotencyPort;
 use App\Transfers\Application\Port\TransferIdempotencyPort;
 use DateTimeImmutable;
 
-final readonly class DebtIdempotency implements ConnectIdempotencyPort, DebtIdempotencyPort, TransferIdempotencyPort
+final readonly class DebtIdempotency implements ConnectIdempotencyPort, DebtIdempotencyPort, InvitationIdempotencyPort, TransferIdempotencyPort
 {
     public function __construct(private DoctrineIdempotency $idempotency)
     {

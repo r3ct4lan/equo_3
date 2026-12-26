@@ -238,6 +238,78 @@ final class InvitationHttpTest extends WebTestCase
         $this->failure(400, 'INVALID_REQUEST');
     }
 
+    public function testExplicitIssueAndReplayKeepTheOriginalResultAndStoreOnlyTheId(): void
+    {
+        $this->issue('malformed');
+        $this->failure(400, 'INVALID_REQUEST');
+        $key = Uuid::v4()->toRfc4122();
+        $first = $this->issue($key);
+        self::assertTrue($first['created']);
+        $latest = $this->issue();
+        self::assertTrue($first['token'] !== $latest['token']);
+        self::assertTrue($first === $this->issue(strtoupper($key)));
+        self::assertTrue($latest['token'] === $this->newInvitation());
+        self::assertTrue($first['token'] !== $this->issue($key, 1)['token']);
+        self::assertIsString($first['token']);
+        $stored = $this->db->fetchOne('SELECT response_body FROM idempotency_record WHERE user_id = ? AND idempotency_key = ?', [$this->users[0], $key]);
+        self::assertIsString($stored);
+        self::assertTrue(['invitationId' => substr($first['token'], 0, 36)] === json_decode($stored, true));
+        $this->request('POST', '/api/v1/connect-invitations/'.$first['token'].'/accept', $this->access[1]);
+        self::assertResponseStatusCodeSame(201);
+        $this->issue($key);
+        $this->failure(404, 'RESOURCE_NOT_FOUND');
+    }
+
+    public function testEvictedLinkCannotBeReplayedOrAcceptedButActivationSucceeds(): void
+    {
+        $key = Uuid::v4()->toRfc4122();
+        $token = $this->issue($key)['token'];
+        self::assertIsString($token);
+        $this->registerInvited($token, Uuid::v4()->toRfc4122());
+        self::assertResponseStatusCodeSame(201);
+        $userId = $this->body()['user']['id'];
+        self::assertIsString($userId);
+        for ($n = 0; $n < 10; ++$n) {
+            $this->issue();
+            self::assertResponseStatusCodeSame(200);
+        }
+        $this->request('GET', '/api/v1/connect-invitations/'.$token);
+        $this->failure(404, 'RESOURCE_NOT_FOUND');
+        $access = $this->activateInvited($userId);
+        $this->request('POST', '/api/v1/connect-invitations/pending/accept', $access);
+        $this->failure(404, 'RESOURCE_NOT_FOUND');
+        $this->request('POST', '/api/v1/connect-invitations/'.$token.'/accept', $access);
+        $this->failure(404, 'RESOURCE_NOT_FOUND');
+        $this->issue($key);
+        $this->failure(404, 'RESOURCE_NOT_FOUND');
+        self::assertSame(0, (int) $this->db->fetchOne('SELECT COUNT(*) FROM connect WHERE first_user_id = ? OR second_user_id = ?', [$userId, $userId]));
+        self::assertSame(10, (int) $this->db->fetchOne('SELECT COUNT(*) FROM connect_invitation WHERE created_by_id = ?', [$this->users[0]]));
+    }
+
+    public function testMergeRetainsTenNewestInvitationsAcrossBothAuthors(): void
+    {
+        $ids = [];
+        for ($n = 0; $n < 13; ++$n) {
+            $token = $this->issue(null, $n % 2)['token'];
+            self::assertIsString($token);
+            $ids[] = substr($token, 0, 36);
+        }
+        (new DoctrineMergeLedger($this->db))->apply($this->users[0], $this->users[1], new DateTimeImmutable());
+        self::assertSame(array_slice($ids, 3), $this->db->fetchFirstColumn('SELECT id FROM connect_invitation WHERE created_by_id = ? ORDER BY created_at, issued_order, id', [$this->users[0]]));
+        self::assertSame(0, (int) $this->db->fetchOne('SELECT COUNT(*) FROM connect_invitation WHERE created_by_id = ?', [$this->users[1]]));
+    }
+
+    /** @return array<string,mixed> */
+    private function issue(?string $key = null, int $author = 0): array
+    {
+        $this->client->request('POST', '/api/v1/connect-invitations', server: [
+            'HTTP_AUTHORIZATION' => 'Bearer '.$this->access[$author],
+            'HTTP_IDEMPOTENCY_KEY' => $key ?? Uuid::v4()->toRfc4122(),
+        ]);
+
+        return $this->body();
+    }
+
     public function testBothInvitationsSurviveMergeAndPendingRegistrationContinues(): void
     {
         $this->request('POST', '/api/v1/connect-invitations', $this->access[0]);

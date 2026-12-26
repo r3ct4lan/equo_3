@@ -270,6 +270,10 @@ services:
         alias: App\Infrastructure\Persistence\Doctrine\ConnectRuntime
     App\Connects\Application\Port\ConnectIdempotencyPort:
         alias: App\Infrastructure\Idempotency\Persistence\Doctrine\DebtIdempotency
+    App\Invitations\Application\Port\InvitationPoolPort:
+        alias: App\Infrastructure\Persistence\Doctrine\DoctrineInvitationPool
+    App\Invitations\Application\Port\InvitationIdempotencyPort:
+        alias: App\Infrastructure\Idempotency\Persistence\Doctrine\DebtIdempotency
     App\Invitations\Application\Port\InvitationRepositoryPort:
         alias: App\Invitations\Adapter\Persistence\Doctrine\DoctrineInvitationRepository
     App\IdentityAccess\Application\Api\PendingInvitationAccess:

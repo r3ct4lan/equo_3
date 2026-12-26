@@ -14,6 +14,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\UnauthorizedHttpException;
 use Symfony\Component\Routing\Attribute\Route;
+use Symfony\Component\Uid\Uuid;
 
 final readonly class InvitationController
 {
@@ -25,7 +26,11 @@ final readonly class InvitationController
     public function create(Request $request): JsonResponse
     {
         $this->emptyBody($request);
-        $result = $this->service->create($this->userId());
+        $key = $request->headers->get('Idempotency-Key');
+        if (null !== $key && !Uuid::isValid($key)) {
+            throw new ApplicationFailure(ApplicationFailureCode::InvalidRequest);
+        }
+        $result = $this->service->create($this->userId(), null === $key ? null : strtolower($key));
         $result['url'] = rtrim($this->applicationOrigin, '/').'/connect-invitations/'.$result['token'];
 
         return $this->respond($result);

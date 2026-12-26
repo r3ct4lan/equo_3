@@ -37,6 +37,7 @@ final readonly class DoctrineMergeLedger implements AccountMergeLedgerPort
             UPDATE connect_invitation SET created_by_id = :primary
             WHERE created_by_id = :joined AND used_at IS NULL AND expires_at > :now
             SQL, ['primary' => $primary, 'joined' => $joined, 'now' => $now->format('Y-m-d H:i:s.uP')]);
+        (new DoctrineInvitationPool($this->connection))->trim($primary, $now);
     }
 
     private function hideInternalConnection(string $id): void

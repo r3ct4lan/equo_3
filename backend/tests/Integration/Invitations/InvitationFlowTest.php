@@ -77,6 +77,38 @@ final class InvitationFlowTest extends KernelTestCase
         $this->failure('TOKEN_USED', fn () => $this->service->accept($first['token'], $c, '192.0.2.81'));
     }
 
+    public function testEvictionPreservesHistoryAndRollsBackWithTheIdempotencyRecord(): void
+    {
+        [$author, $recipient] = $this->users;
+        $expired = Uuid::v4()->toRfc4122();
+        $this->service->create($author, $expired);
+        $this->db->executeStatement("UPDATE connect_invitation SET created_at = now() - interval '8 days', expires_at = now() - interval '1 day' WHERE created_by_id = ?", [$author]);
+        $used = $this->service->create($author, Uuid::v4()->toRfc4122());
+        $this->service->accept($used['token'], $recipient, '192.0.2.81');
+        $active = [];
+        for ($n = 0; $n < 10; ++$n) {
+            $issued = $this->service->create($author, Uuid::v4()->toRfc4122());
+            $active[] = substr($issued['token'], 0, 36);
+        }
+
+        $ids = fn (): array => $this->db->fetchFirstColumn('SELECT id FROM connect_invitation WHERE created_by_id = ? AND used_at IS NULL AND expires_at > now() ORDER BY created_at, issued_order, id', [$author]);
+        self::assertSame($active, $ids());
+        $key = Uuid::v4()->toRfc4122();
+        $this->db->beginTransaction();
+        try {
+            $new = $this->service->create($author, $key);
+            self::assertSame([...array_slice($active, 1), substr($new['token'], 0, 36)], $ids());
+        } finally {
+            $this->db->rollBack();
+            self::getContainer()->get(EntityManagerInterface::class)->clear();
+        }
+        self::assertSame($active, $ids());
+        self::assertFalse($this->db->fetchOne('SELECT 1 FROM idempotency_record WHERE user_id = ? AND idempotency_key = ?', [$author, $key]));
+        $this->service->create($author, $key);
+        self::assertSame(12, (int) $this->db->fetchOne('SELECT COUNT(*) FROM connect_invitation WHERE created_by_id = ?', [$author]));
+        $this->failure('RESOURCE_NOT_FOUND', fn () => $this->service->create($author, $expired));
+    }
+
     public function testExpiredLinkGetsNewInvitationAndOldRowIsRetained(): void
     {
         $first = $this->service->create($this->users[0]);

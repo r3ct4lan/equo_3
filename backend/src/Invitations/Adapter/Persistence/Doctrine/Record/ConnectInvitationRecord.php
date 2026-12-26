@@ -25,6 +25,7 @@ class ConnectInvitationRecord
         #[ORM\Column(name: 'token_hash', type: Types::TEXT)] private string $tokenHash,
         #[ORM\Column(name: 'created_at', type: Types::DATETIMETZ_IMMUTABLE)] private DateTimeImmutable $createdAt,
         #[ORM\Column(name: 'expires_at', type: Types::DATETIMETZ_IMMUTABLE)] private DateTimeImmutable $expiresAt,
+        #[ORM\Column(name: 'issued_order', type: Types::INTEGER, options: ['default' => 0])] private int $issuedOrder = 0,
         #[ORM\Column(name: 'used_at', type: Types::DATETIMETZ_IMMUTABLE, nullable: true)] private ?DateTimeImmutable $usedAt = null,
         #[ORM\Column(name: 'accepted_by_id', type: Types::GUID, nullable: true)] private ?string $acceptedById = null,
     ) {
@@ -38,7 +39,7 @@ class ConnectInvitationRecord
 
     public static function fromDomain(ConnectInvitation $i): self
     {
-        return new self($i->id, $i->createdById, $i->tokenHash, $i->createdAt, $i->expiresAt, $i->usedAt, $i->acceptedById);
+        return new self($i->id, $i->createdById, $i->tokenHash, $i->createdAt, $i->expiresAt, (int) $i->createdAt->format('u'), $i->usedAt, $i->acceptedById);
     }
 
     public function update(ConnectInvitation $i): void

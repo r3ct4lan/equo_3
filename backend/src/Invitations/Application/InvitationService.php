@@ -8,6 +8,8 @@ use App\Connects\Application\Api\ConnectAccess;
 use App\IdentityAccess\Application\Api\AccountAccess;
 use App\IdentityAccess\Application\Api\Error\ApplicationFailure;
 use App\IdentityAccess\Application\Api\Error\ApplicationFailureCode;
+use App\Invitations\Application\Port\InvitationIdempotencyPort;
+use App\Invitations\Application\Port\InvitationPoolPort;
 use App\Invitations\Application\Port\InvitationRateLimitPort;
 use App\Invitations\Application\Port\InvitationRepositoryPort;
 use App\Invitations\Application\Port\InvitationRuntimePort;
@@ -18,32 +20,69 @@ use DateTimeZone;
 
 final readonly class InvitationService
 {
-    public function __construct(private InvitationRepositoryPort $repository, private InvitationRuntimePort $runtime, private InvitationTokenPort $tokens, private InvitationRateLimitPort $limits, private AccountAccess $accounts, private ConnectAccess $connects)
-    {
+    private const string ISSUE = 'connect_invitation.create';
+
+    public function __construct(
+        private InvitationRepositoryPort $repository,
+        private InvitationRuntimePort $runtime,
+        private InvitationTokenPort $tokens,
+        private InvitationRateLimitPort $limits,
+        private AccountAccess $accounts,
+        private ConnectAccess $connects,
+        private InvitationIdempotencyPort $idempotency,
+        private InvitationPoolPort $pool,
+    ) {
     }
 
     /** @return array{token: string, expiresAt: string, created: bool} */
-    public function create(string $authorId): array
+    public function create(string $authorId, ?string $key = null): array
     {
-        return $this->runtime->run(function () use ($authorId): array {
+        return $this->runtime->run(function () use ($authorId, $key): array {
             $author = $this->accounts->find($authorId, true);
             if (null === $author || !$author->isActive) {
                 throw new ApplicationFailure(ApplicationFailureCode::InactiveUser);
             }
             $now = $this->runtime->now();
-            $i = $this->repository->available($authorId, $now);
-            $created = null === $i;
-            if (null === $i) {
-                $id = $this->runtime->newId();
-                $token = $this->tokens->issue($id);
-                $i = new ConnectInvitation($id, $authorId, $this->tokens->digest($token), $now, $now->modify('+7 days'));
-                $this->repository->save($i);
+            $scope = 'user:'.$authorId;
+            if (null === $key) {
+                $existing = $this->repository->available($authorId, $now);
+                if (null !== $existing) {
+                    return $this->restore($existing, false);
+                }
             } else {
-                $token = $this->tokens->reproduce($i->id, $i->tokenHash);
+                $stored = $this->idempotency->begin($scope, self::ISSUE, $key, '{}', $now);
+                if (null !== $stored) {
+                    $id = $stored['body']['invitationId'] ?? null;
+                    $existing = is_string($id) ? $this->repository->find($id) : null;
+                    if (null === $existing || $existing->createdById !== $authorId || !$existing->isAvailable($now)) {
+                        throw new ApplicationFailure(ApplicationFailureCode::ResourceNotFound);
+                    }
+
+                    return $this->restore($existing, true);
+                }
             }
 
-            return ['token' => $token, 'expiresAt' => self::date($i->expiresAt), 'created' => $created];
+            $this->pool->makeRoom($authorId, $now);
+            $id = $this->runtime->newId();
+            $token = $this->tokens->issue($id);
+            $expiresAt = $now->modify('+7 days');
+            $this->repository->save(new ConnectInvitation($id, $authorId, $this->tokens->digest($token), $now, $expiresAt));
+            if (null !== $key) {
+                $this->idempotency->complete($scope, self::ISSUE, $key, 200, ['invitationId' => $id], $authorId);
+            }
+
+            return ['token' => $token, 'expiresAt' => self::date($expiresAt), 'created' => true];
         });
+    }
+
+    /** @return array{token: string, expiresAt: string, created: bool} */
+    private function restore(ConnectInvitation $invitation, bool $created): array
+    {
+        return [
+            'token' => $this->tokens->reproduce($invitation->id, $invitation->tokenHash),
+            'expiresAt' => self::date($invitation->expiresAt),
+            'created' => $created,
+        ];
     }
 
     /** @return array{inviter: array{id: string, name: string}, expiresAt: string, canAccept: bool} */

@@ -22,18 +22,18 @@ final class InvitationCommandRunner
         if (!is_array($input) || !is_string($input['operation'] ?? null) || !is_string($input['user'] ?? null) || !is_string($input['token'] ?? null)) {
             exit(1);
         }
-        fwrite(STDOUT, self::perform($c, ['operation' => $input['operation'], 'user' => $input['user'], 'token' => $input['token']])."\n");
+        fwrite(STDOUT, self::perform($c, ['operation' => $input['operation'], 'user' => $input['user'], 'token' => $input['token'], 'key' => is_string($input['key'] ?? null) ? $input['key'] : null])."\n");
         fflush(STDOUT);
         $kernel->shutdown();
     }
 
-    /** @param array{operation: string, user: string, token: string} $input */
+    /** @param array{operation: string, user: string, token: string, key?: ?string} $input */
     public static function perform(TestContainer $c, array $input): string
     {
         try {
             $service = $c->get('test.invitation_service');
             if ('create' === $input['operation']) {
-                return hash('sha256', $service->create($input['user'])['token']);
+                return substr($service->create($input['user'], $input['key'] ?? null)['token'], 0, 36);
             }
             $result = $service->accept($input['token'], $input['user'], '192.0.2.88');
 
