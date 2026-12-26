@@ -1,6 +1,9 @@
+import type { BriefUser } from './finance'
+
 export interface ConnectView {
   id: string
-  otherUser: { id: string, name: string, isActive: boolean }
+  otherUser: BriefUser
+  canManageGuest?: true
   currency?: string
   balanceAmount: number
   canCreateDebt: boolean

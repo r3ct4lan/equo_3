@@ -6,7 +6,7 @@ useHead({ title: 'Expenses · Equo' })
 const { state } = useCurrentUser()
 const { items, pending, loaded, cursor, error, load } = useFinancialList<DebtSummary>(() => '/v1/debts')
 
-const { t } = useTranslation()
+const { t, personLabel } = useTranslation()
 </script>
 
 <template>
@@ -49,7 +49,7 @@ const { t } = useTranslation()
           :currency="debt.currency"
           :viewer-currency="debt.viewerCurrency"
           :equivalent-amount="debt.equivalentAmount"
-          :payer-name="debt.payer.name"
+          :payer-name="personLabel(debt.payer)"
           :payers="debt.payers"
           :created-at="debt.createdAt"
           :is-deleted="debt.isDeleted"

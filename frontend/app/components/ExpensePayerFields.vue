@@ -10,7 +10,7 @@ const props = defineProps<{
   result: ReturnType<typeof resolveContributions>
 }>()
 const rows = defineModel<PayerDraft[]>({ required: true })
-const { t } = useTranslation()
+const { t, personLabel } = useTranslation()
 const { locale } = useLocale()
 const id = useId()
 const digits = computed(() => currencyDigits(props.currency))
@@ -65,7 +65,7 @@ const feedback = computed(() => {
             :digits="digits"
             :disabled="disabled"
             :data-testid="'contribution-' + person.id"
-            :aria-label="t('Contribution') + ' · ' + person.name"
+            :aria-label="t('Contribution') + ' · ' + personLabel(person)"
             :aria-describedby="id"
             :aria-invalid="result.invalid.has(person.id)"
             :placeholder="placeholder(person.id)"

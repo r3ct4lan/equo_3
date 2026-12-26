@@ -15,7 +15,7 @@ const { items, pending, loaded, cursor, error, load } = useFinancialList<Transfe
   () => ({ direction: direction.value })
 )
 
-const { t } = useTranslation()
+const { t, personLabel } = useTranslation()
 </script>
 
 <template>
@@ -74,7 +74,7 @@ const { t } = useTranslation()
         <UiLink :to="'/transfers/' + transfer.id">
           {{ transfer.type === 'DEBT_SHARE' ? t('Expense share') : t('Payment') }} · {{ formatMoney(transfer.amount, transfer.currency, locale) }}
         </UiLink>
-        <UiText>{{ transfer.sender.name }} → {{ transfer.receiver.name }}</UiText>
+        <UiText>{{ personLabel(transfer.sender) }} → {{ personLabel(transfer.receiver) }}</UiText>
         <UiNotice
           v-if="transfer.isDeleted"
           tone="warning"

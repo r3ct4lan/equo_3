@@ -9,7 +9,7 @@ const assignments = defineModel<Assignments>({ required: true })
 const method = defineModel<WeightedSplitMethod | undefined>('method')
 const people = defineModel<Person[]>('people', { required: true })
 const emit = defineEmits<{ confirm: [] }>()
-const { t } = useTranslation()
+const { t, personLabel } = useTranslation()
 const id = useId()
 const byQuantity = ref(!method.value && Object.values(assignments.value).some(value => value !== null))
 watch([method, assignments], ([value, current]) => {
@@ -82,7 +82,7 @@ function changeMethod(value: string) {
         :key="person.id"
         :data-assignment-user-id="person.id"
       >
-        <label :for="id + person.id">{{ t('Quantity') }} · {{ person.name }}</label>
+        <label :for="id + person.id">{{ t('Quantity') }} · {{ personLabel(person) }}</label>
         <UiInput
           :id="id + person.id"
           :model-value="assignments[person.id] ?? ''"

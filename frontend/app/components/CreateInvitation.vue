@@ -120,5 +120,6 @@ const { t } = useTranslation()
       :message="presentation.message"
       :request-id="error?.requestId"
     />
+    <CreateGuest />
   </UiCard>
 </template>

@@ -16,6 +16,8 @@ export default defineNuxtConfig({
     }
   },
   routeRules: {
+    '/guest': { headers: { 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' } },
+    '/connects/**': { headers: { 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' } },
     '/account/link-email': { headers: { 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' } },
     '/account/merge': { headers: { 'cache-control': 'no-store' } },
     '/connect-invitations/**': { headers: { 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' } }

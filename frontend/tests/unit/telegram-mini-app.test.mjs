@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createAuthSession } from '../../app/utils/auth-session.ts'
-import { readTelegramInitData } from '../../app/utils/telegram-launch.ts'
+import { guestToken, readTelegramGuest, readTelegramInitData, readTelegramInvitation, telegramGuestUrl } from '../../app/utils/telegram-launch.ts'
 import { ApiClientError } from '../../app/utils/api-error.ts'
 
 const telegramUser = { id: 'telegram-account', name: 'Telegram User', email: null, isActive: true, locale: 'en' }
@@ -34,6 +34,41 @@ test('reads the signed payload as one opaque field and detects ambiguous launche
   assert.equal(readTelegramInitData('#section'), null)
   assert.equal(readTelegramInitData('#' + new URLSearchParams({ tgWebAppData: launch })), launch)
   assert.equal(readTelegramInitData('#tgWebAppData=one&tgWebAppData=two'), '')
+})
+
+test('guest launches use versioned tokens and cannot enter the Connect invitation flow', () => {
+  for (const version of ['a', 'V0_test-A', 'A'.repeat(16)]) {
+    const token = version + '.' + 'x'.repeat(43)
+    const url = new URL(telegramGuestUrl(token, 'EquoDemoBot'))
+    const parameter = url.searchParams.get('startapp')
+    assert.equal(url.origin + url.pathname, 'https://t.me/EquoDemoBot')
+    assert.equal(parameter.startsWith('guest_'), true)
+    assert.equal(readTelegramGuest(parameter) === token, true)
+    assert.equal(readTelegramInvitation(parameter), null)
+    assert.equal(readTelegramGuest(parameter + '='), null)
+    assert.equal(readTelegramGuest(parameter.replace('guest_', 'invite_')), null)
+  }
+  for (const prefix of ['', 'a+', 'a'.repeat(17)]) {
+    const token = prefix + '.' + 'x'.repeat(43)
+    assert.equal(guestToken(token), null)
+    assert.equal(telegramGuestUrl(token, 'EquoDemoBot'), null)
+  }
+  assert.equal(readTelegramGuest('guest_' + 'x'.repeat(61)), null)
+  assert.equal(telegramGuestUrl('v.' + 'x'.repeat(43), 'bot/unsafe'), null)
+})
+
+test('does not retry a guest claim under a different browser account after refresh', async () => {
+  let switched = false
+  const { auth, requests, state } = setup(undefined, (path) => {
+    if (path === '/v1/auth/refresh') return { accessToken: 'fixture' }
+    if (path === '/v1/me') return switched ? telegramUser : browserUser
+    switched = true
+    throw new ApiClientError({ kind: 'api', status: 401, code: 'AUTHENTICATION_REQUIRED', message: 'Expired.' })
+  })
+  await auth.bootstrap()
+  await assert.rejects(auth.protectedRequest('/v1/guest-invitations/claim', { method: 'POST' }))
+  assert.equal(state.value.status, 'error')
+  assert.equal(requests.filter(([path]) => path === '/v1/guest-invitations/claim').length, 1)
 })
 
 test('Mini App authenticates with Telegram before making requests with a stored browser session', async () => {

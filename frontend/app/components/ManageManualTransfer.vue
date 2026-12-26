@@ -174,7 +174,7 @@ function reset(): void {
 watch(() => [props.transfer.id, props.transfer.version, props.etag, state.value.status, state.value.user?.id], reset)
 onBeforeUnmount(() => ++generation)
 
-const { t } = useTranslation()
+const { t, personLabel } = useTranslation()
 </script>
 
 <template>
@@ -238,7 +238,7 @@ const { t } = useTranslation()
               ref="directionInput"
               :model-value="senderId"
               :label="t('Who transferred money?')"
-              :options="sides.map(side => ({ value: side.id, label: `${side.name} → ${sides.find(other => other.id !== side.id)?.name}` }))"
+              :options="sides.map(side => ({ value: side.id, label: `${personLabel(side)} → ${personLabel(sides.find(other => other.id !== side.id)!)}` }))"
               :disabled="pending || blocked"
               @change="changeDirection"
             />

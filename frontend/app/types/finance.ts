@@ -1,7 +1,7 @@
 import type { ExpenseSplit } from '../utils/expense-split'
 import type { Receipt } from './receipt'
 
-export interface BriefUser { id: string, name: string, isActive: boolean }
+export interface BriefUser { id: string, name: string, isActive: boolean, isGuest?: true }
 export interface ExpensePayer { user: BriefUser, amount: number, connectId: string | null }
 export interface ExpenseObligation {
   debtorId: string

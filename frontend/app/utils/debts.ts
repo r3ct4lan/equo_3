@@ -60,14 +60,18 @@ export async function eligibleDebtUsers(auth: Pick<AuthSession, 'protectedReques
     } while (cursor)
     return rows
   }
-  for (const connect of await all<ConnectView>('/v1/connects')) users.set(connect.otherUser.id, connect.otherUser)
+  for (const connect of await all<ConnectView>('/v1/connects')) {
+    if (!connect.otherUser.isGuest || connect.canManageGuest) users.set(connect.otherUser.id, connect.otherUser)
+  }
   for (const debt of await all<DebtSummary>('/v1/debts')) {
     check()
     try {
       const card = await auth.protectedRequest<DebtView>('/v1/debts/' + encodeURIComponent(debt.id))
       check()
       if (!card.isDeleted) {
-        for (const { user } of [...card.participants, ...(card.payers ?? [])]) users.set(user.id, user)
+        for (const { user } of [...card.participants, ...(card.payers ?? [])]) {
+          if (!user.isGuest) users.set(user.id, user)
+        }
       }
     }
     catch (failure) {

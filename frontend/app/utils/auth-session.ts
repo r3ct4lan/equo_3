@@ -34,7 +34,7 @@ export interface LoginErrorPresentation {
 export interface AuthSessionDependencies {
   api: ApiClient
   currentUser: {
-    state: Readonly<{ value: { status: string } }>
+    state: Readonly<{ value: { status: string, user?: Pick<CurrentUser, 'id'> | null } }>
     setAuthenticated: (user: CurrentUser) => void
     setAnonymous: () => void
     setError: (error: ApiClientError) => void
@@ -411,6 +411,7 @@ export function createAuthSession(dependencies: AuthSessionDependencies): AuthSe
     }
 
     await refresh()
+    if (started !== generation || signedOut) throw authenticationRequired()
 
     if (!accessToken) {
       endSession()
@@ -496,8 +497,13 @@ export function createAuthSession(dependencies: AuthSessionDependencies): AuthSe
             }
           : {})
       })
-      if (!await matchesTelegramAccount(response.accessToken)) {
-        const error = telegramAuthenticationFailed()
+      // A cookie may now belong to another tab's account. Never replay a
+      // protected request (in particular a guest claim) as a different person.
+      const expected = telegramUserId ?? dependencies.currentUser.state.value.user?.id
+      if (started !== generation || signedOut) throw authenticationRequired()
+      if (expected && !await matchesAccount(response.accessToken, expected)) {
+        if (started !== generation || signedOut) throw authenticationRequired()
+        const error = telegramUserId ? telegramAuthenticationFailed() : authenticationRequired()
         clearToken()
         dependencies.currentUser.setError(error)
         throw error
@@ -509,10 +515,9 @@ export function createAuthSession(dependencies: AuthSessionDependencies): AuthSe
     })
   }
 
-  async function matchesTelegramAccount(token: string): Promise<boolean> {
-    if (telegramUserId === null) return true
+  async function matchesAccount(token: string, expected: string): Promise<boolean> {
     const profile = await dependencies.api<CurrentUser>(ME_ENDPOINT, { method: 'GET', accessToken: token })
-    return profile.id === telegramUserId
+    return profile.id === expected
   }
 
   function telegramAuthenticationFailed(): ApiClientError {
@@ -759,7 +764,7 @@ export function createAuthSession(dependencies: AuthSessionDependencies): AuthSe
       method: 'POST',
       ...(csrfToken ? { headers: { 'X-CSRF-Token': csrfToken } } : {})
     })
-    if (!await matchesTelegramAccount(response.accessToken)) throw telegramAuthenticationFailed()
+    if (telegramUserId && !await matchesAccount(response.accessToken, telegramUserId)) throw telegramAuthenticationFailed()
     return response.accessToken
   }
 
