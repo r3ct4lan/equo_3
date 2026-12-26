@@ -153,7 +153,7 @@ final class GuestHttpTest extends WebTestCase
         $next = $this->claim($this->invite($id)['token']);
         self::assertSame('TOKEN_INVALIDATED', $this->confirm($id, $claim, 410)['error']['code']);
         $this->confirm($this->create('Other')['id'], $next, 404);
-        $this->db->executeStatement("UPDATE guest_invitation SET created_at = now() - INTERVAL '24 hours', expires_at = now() WHERE id = ?", [$next['claimId']]);
+        $this->db->executeStatement("UPDATE guest_invitation SET created_at = date_trunc('second', now()) - INTERVAL '24 hours', expires_at = date_trunc('second', now()) WHERE id = ?", [$next['claimId']]);
         self::assertSame('TOKEN_EXPIRED', $this->confirm($id, $next, 410)['error']['code']);
         $expired = $this->request($this->owner, 'GET', '/guests')['items'][0];
         self::assertNull($expired['pending']);
