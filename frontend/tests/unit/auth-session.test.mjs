@@ -400,6 +400,69 @@ function logoutHarness(apiOverride, options = {}) {
   return { auth, calls, messages, user, storage, document, receive: message => listener({ data: message }) }
 }
 
+function profileRetryHarness(verify) {
+  return logoutHarness(async (path, request) => {
+    if (path === REFRESH_ENDPOINT) return { accessToken: 'access.refreshed' }
+    assert.equal(path, ME_ENDPOINT)
+    if (request.accessToken === 'access.login') throw apiError(401, 'AUTHENTICATION_REQUIRED')
+    assert.equal(request.accessToken, 'access.refreshed')
+    assert.equal(request.method, 'GET')
+    return verify()
+  })
+}
+
+test('E2E-08 uses the verified profile as the only GET /me retry', async () => {
+  const profile = { id: 'u1', name: 'Updated' }
+  const { auth, calls } = profileRetryHarness(() => profile)
+  await auth.login({ email: 'u@example.test', password: 'password' })
+  assert.deepEqual(await auth.protectedRequest(ME_ENDPOINT, { method: 'GET' }), profile)
+  assert.deepEqual(calls.filter(([kind]) => kind === 'api').map(([, path]) => path), [
+    LOGIN_ENDPOINT, ME_ENDPOINT, REFRESH_ENDPOINT, ME_ENDPOINT
+  ])
+})
+
+test('E2E-08 ends the session after the second GET /me returns 401', async () => {
+  const { auth, calls, user, storage } = profileRetryHarness(() => {
+    throw apiError(401, 'AUTHENTICATION_REQUIRED')
+  })
+  await auth.login({ email: 'u@example.test', password: 'password' })
+  await assert.rejects(auth.protectedRequest(ME_ENDPOINT), { status: 401 })
+  assert.equal(user.state.value.status, 'anonymous')
+  assert.equal(storage.getItem('equo:signed-out'), 'true')
+  await auth.retryBootstrap()
+  assert.deepEqual(calls.filter(([kind]) => kind === 'api').map(([, path]) => path), [
+    LOGIN_ENDPOINT, ME_ENDPOINT, REFRESH_ENDPOINT, ME_ENDPOINT
+  ])
+})
+
+test('GET /me rejects a refreshed browser profile belonging to another account', async () => {
+  const { auth, user } = profileRetryHarness(() => ({ id: 'u2' }))
+  await auth.login({ email: 'u@example.test', password: 'password' })
+  await assert.rejects(auth.protectedRequest(ME_ENDPOINT), { code: 'AUTHENTICATION_REQUIRED' })
+  assert.equal(user.state.value.status, 'error')
+})
+
+test('late profile verification cannot supply stale data or sign out a new session', async () => {
+  for (const unauthorized of [false, true]) {
+    const started = Promise.withResolvers()
+    const verification = Promise.withResolvers()
+    const { auth, user, receive } = profileRetryHarness(() => {
+      started.resolve()
+      return verification.promise
+    })
+    const credentials = { email: 'u@example.test', password: 'password' }
+    await auth.login(credentials)
+    const pending = auth.protectedRequest(ME_ENDPOINT)
+    await started.promise
+    receive(SESSION_ENDED_EVENT)
+    await auth.login(credentials)
+    if (unauthorized) verification.reject(apiError(401, 'AUTHENTICATION_REQUIRED'))
+    else verification.resolve({ id: 'u1', name: 'Stale' })
+    await assert.rejects(pending, { status: 401 })
+    assert.equal(user.state.value.status, 'authenticated')
+  }
+})
+
 test('current logout shares refresh lock, reads csrf after lock, sends no Bearer and only publishes confirmed 204', async () => {
   const harness = logoutHarness(async (path, options) => {
     assert.equal(path, LOGOUT_ENDPOINT)
